@@ -14,7 +14,7 @@
 
 - 画布、素材、技能、聊天记录全部保存在本机
 - 云端只负责模型推理（阿里云百炼 DashScope）
-- 技能是可安装的 JSON Manifest：提示词 + 工具白名单，不含可执行代码
+- 技能是可安装的 `SKILL.md`（YAML frontmatter + 提示词）或 JSON Manifest，不含可执行代码
 
 ## 功能
 
@@ -22,8 +22,10 @@
 | --- | --- |
 | 无限画布 | 双指缩放、拖动平移、双击加节点、单指拖拽移动、节点连线、自动整理 |
 | 节点类型 | 文本、图片、视频、音频、生图、生视频、配音、语音转写 |
-| Agent | OpenAI 兼容 `chat/completions` + function calling，可读取画布事实，创建节点、连线、执行 |
-| 技能 | 内置短剧分镜师、分镜转视频、角色设定师、口播编导、爆款复刻；支持导入/导出 JSON |
+| 参考资产 | 生视频提示词用 `@图1` / `@视频1` / `@音频1`（或 `@节点标题`）引用已连线素材；无 `@` 时沿用首帧图 |
+| Agent | OpenAI 兼容 `chat/completions` + function calling，最多 24 轮工具循环；支持 15 个可切换模型、5 档思考强度、图片上传、Markdown 渲染 |
+| 对话 | 多轮记忆；只有发送成功才创建/写入对话；可查看、切换、删除历史对话 |
+| 技能 | 内置 HappyWan PE、Wan3.0 社区经验、短剧分镜师、分镜转视频、角色设定师、口播编导、爆款复刻；支持导入/下载 `.md` 与 JSON |
 | 原子工具 | 独立生图 / 生视频 / 配音 / 转写页面，产物自动存本地，可一键加入画布 |
 | 本地优先 | 项目 JSON + 私有目录素材；可导出项目 JSON（不含媒体文件） |
 | 语音兜底 | 云端不可用时，可用系统 TTS 朗读、系统听写转文字 |
@@ -33,10 +35,25 @@
 默认值来自构建期 `.env`，应用内「设置」可覆盖。
 
 - 生图：`wan2.7-image`、`wan2.7-image-pro`、`qwen-image-3.0-pro`
-- 视频：`wan3.0-video`（3/5/10s）、`happywan`（5/10/20/30s）
+- 视频：`wan3.0-video`（3/5/10/15/30s）、`happywan`（5/10/20/30/45s）
 - TTS：`qwen-audio-3.0-tts-plus`（音色：灵心 / 鲁风）
 - STT：`qwen-audio-3.0-asr-flash`（本地音频 Base64 直传，≤10MB / 5 分钟）
-- Agent：`qwen3.8-max`（可在设置里改为任意 OpenAI 兼容模型）
+- Agent：`qwen3.8-max` 默认，另有 `qwen4-max`、`qwen3.7-max`、`qwen3.7-plus`、`qwen3.8-flash`、`qwen3.6-flash`、`glm-5.4`、`glm-5.3`、`glm-5.2`、`deepseek-v4-pro`、`deepseek-v4-pro-0813`、`deepseek-v4-flash-0731`、`deepseek-v4.1-flash`、`deepseek-v4.1-flash-1017` 与 `auto`
+- 思考强度：关闭 / 低 / 中 / 高 / 极高，对应 `enable_thinking=false` 或 `reasoning_effort=low|medium|high|xhigh`；GLM 部分型号强制思考，自动省略关闭参数
+
+## 内置参考音频
+
+生视频节点可把音频素材作为 `@音频1` 参考。画布底部「音频」新建节点后，可从内置列表一键填入公网链接：
+
+- 龙安洋 · 阳光男声
+- 龙安欢 · 元气女声
+- 龙小淳 · 知性女声
+- 龙飞 · 磁性男声
+- 龙呼呼 · 童声
+- Riko · 二次元日语女声
+- loongandy · 美式英文男声
+
+这些链接是百炼官方 CosyVoice 音色试听（与第三方平台的配音同源），可直接公网访问。第三方平台官网的音频素材接口需要登录，未暴露稳定的独立 MP3 地址，因此没有把站内鉴权资源写进应用。
 
 原生 AIGC 接口会从兼容模式 Base URL 自动推导：
 
@@ -69,23 +86,25 @@ JAVA_HOME="/c/Program Files/Android/Android Studio/jbr" ./gradlew assembleDebug
 
 ## 技能格式
 
-把下面 JSON 保存后，在「技能库 → 导入 JSON」安装：
+推荐 `SKILL.md`：YAML frontmatter + 系统提示正文。在「技能库 → 导入 SKILL.md」安装，详情页可下载 `.md`：
 
-```json
-{
-  "id": "my-skill",
-  "name": "我的导演技能",
-  "emoji": "✦",
-  "description": "一句话说明",
-  "systemPrompt": "你是……先 get_canvas 读取画布，再用 add_node 建节点……",
-  "allowedTools": [
-    "get_canvas", "add_node", "connect_nodes", "run_node",
-    "generate_image", "generate_video", "generate_tts"
-  ]
-}
+```markdown
+---
+name: my-skill
+title: 我的导演技能
+emoji: ✦
+description: 一句话说明
+allowed-tools: get_canvas, add_node, connect_nodes, run_node, generate_image, generate_video
+---
+
+你是短剧导演。先调用 get_canvas 读取画布，
+再把剧本拆成镜头，用 add_node 创建生图 / 生视频节点，
+用 connect_nodes 连线，必要时 run_node 执行。
 ```
 
-`allowedTools` 是白名单：技能只能调用列出的画布工具。技能不包含可执行代码。
+也兼容旧 JSON Manifest，字段为 `id` / `name` / `emoji` / `description` / `systemPrompt` / `allowedTools`。`allowed-tools` 是白名单：技能只能调用列出的画布工具，留空表示不限制。技能不包含可执行代码。
+
+内置技能中，`happywan-pe` 来自 HappyWan 官方 Skill，`wan3-video-guide` 是把社区反复验证的 Wan3.0 提示词、参考素材与镜头节奏整理成的浓缩版。卸载状态按技能 ID 记录在本机，重启后仍然生效。
 
 ## 数据与隐私
 
@@ -102,7 +121,10 @@ Kotlin 1.9.24 · Jetpack Compose (BOM 2024.10) · Material 3 · Navigation Compo
 ## 验证状态
 
 - Debug 构建通过（AGP 8.7.2 / Gradle 8.9 / JDK 21 运行）
-- 模拟器走通：首页、画布拖拽缩放、节点面板、工具页、技能库
+- 模拟器走通：首页、画布拖拽缩放、节点面板、工具页、技能库、音频节点、内置音色试听
+- Agent 模拟器实测：模型下拉、思考强度切换、图片上传与视觉识别、多轮记忆、Markdown 渲染、历史对话恢复、成功后才创建对话
+- 技能实测：HappyWan PE / Wan3.0 内置技能安装、卸载、重启后状态保持，`SKILL.md` 格式说明与 `.md` 导出入口
+- 参考资产实测：音频节点连线到生视频节点后出现 `@音频1` 插入 chip，点击写入提示词
 - 应用内真实调用：生图落盘（2.3MB）、配音落盘（75KB mp3）
 - 接口直连验证：生图 200、TTS 200、STT 200（TTS 音频回灌识别）、Agent function calling 正常返回 `tool_calls`
 - 视频接口未跑付费任务；调用路径沿用同机 前作已验证的 `wan3.0-video` / `happywan` 实现
