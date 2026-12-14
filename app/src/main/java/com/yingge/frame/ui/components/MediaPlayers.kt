@@ -149,6 +149,72 @@ fun AudioPlayerBar(file: File, modifier: Modifier = Modifier) {
     }
 }
 
+/** 公网音频：直接流式播放参考音频资产。 */
+@Composable
+fun AudioUrlPlayerBar(url: String, label: String = "参考音频", modifier: Modifier = Modifier) {
+    var playing by remember(url) { mutableStateOf(false) }
+    var prepared by remember(url) { mutableStateOf(false) }
+    val player = remember(url) {
+        runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                setDataSource(url)
+                setOnPreparedListener { prepared = true }
+                setOnCompletionListener { playing = false }
+                prepareAsync()
+            }
+        }.getOrNull()
+    }
+    DisposableEffect(url) {
+        onDispose { runCatching { player?.release() } }
+    }
+    Row(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Surface2.copy(alpha = 0.8f))
+            .clickable {
+                val p = player ?: return@clickable
+                if (!prepared) return@clickable
+                if (playing) {
+                    runCatching { p.pause() }
+                    playing = false
+                } else {
+                    runCatching { p.start() }
+                    playing = true
+                }
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(30.dp)
+                .background(Cyan.copy(alpha = 0.18f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                if (playing) "暂停" else "播放",
+                tint = Cyan,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            if (prepared) label else "加载中…",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        Text("公网", style = MaterialTheme.typography.labelSmall, color = Cyan)
+    }
+}
+
 /** 视频文件首帧缩略图 */
 @Composable
 fun VideoThumb(file: File?, modifier: Modifier = Modifier) {

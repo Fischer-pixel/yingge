@@ -575,6 +575,7 @@ fun CanvasScreen(onBack: () -> Unit) {
                 AddChip(NodeType.VIDEO_GEN, addNew)
                 AddChip(NodeType.TTS, addNew)
                 AddChip(NodeType.STT, addNew)
+                AddChip(NodeType.AUDIO, addNew)
                 Box(
                     Modifier
                         .height(40.dp)

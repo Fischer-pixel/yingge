@@ -1,5 +1,8 @@
 package com.yingge.frame.ui.canvas
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,14 +34,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yingge.frame.FrameApp
+import com.yingge.frame.data.BUILTIN_AUDIO_ASSETS
 import com.yingge.frame.data.CanvasNode
 import com.yingge.frame.data.NodeStatus
 import com.yingge.frame.data.NodeType
 import com.yingge.frame.ui.components.AudioPlayerBar
+import com.yingge.frame.ui.components.AudioUrlPlayerBar
 import com.yingge.frame.ui.components.GhostButton
 import com.yingge.frame.ui.components.ImagePreview
 import com.yingge.frame.ui.components.NeonButton
@@ -93,9 +99,11 @@ fun NodeEditorSheet(
     var resolution by remember(node.id) { mutableStateOf(node.resolution) }
     var duration by remember(node.id) { mutableStateOf(node.duration) }
     var voice by remember(node.id) { mutableStateOf(node.voice) }
+    var mediaUrl by remember(node.id) { mutableStateOf(node.mediaUrl.orEmpty()) }
 
     val mediaFile = app.repo.mediaFile(projectId, node.mediaName)
     val running = node.status == NodeStatus.RUNNING
+    val refs = if (node.type == NodeType.VIDEO_GEN) app.repo.referenceHints(node.id) else emptyList()
 
     fun build(): CanvasNode = node.copy(
         title = title.trim(),
@@ -104,7 +112,8 @@ fun NodeEditorSheet(
         size = size,
         resolution = resolution,
         duration = duration,
-        voice = voice
+        voice = voice,
+        mediaUrl = mediaUrl.trim().ifBlank { null }
     )
 
     ModalBottomSheet(
@@ -159,10 +168,39 @@ fun NodeEditorSheet(
                         value = prompt,
                         onValueChange = { prompt = it },
                         label = if (node.type == NodeType.IMAGE_GEN) "画面描述" else "视频描述 / 运镜",
-                        placeholder = "主体、环境、光线、景别、质感…",
+                        placeholder = if (node.type == NodeType.VIDEO_GEN)
+                            "主体、场景、动作、镜头；可用 @图1 / @视频1 / @音频1 引用连线素材"
+                        else "主体、环境、光线、景别、质感…",
                         minLines = 4,
                         maxLines = 10
                     )
+                    if (node.type == NodeType.VIDEO_GEN) {
+                        Spacer(Modifier.height(8.dp))
+                        if (refs.isNotEmpty()) {
+                            Text(
+                                "已连线参考（点击插入）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextTertiary
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                refs.forEach { (token, name) ->
+                                    SelectChip("$token · $name", false) {
+                                        prompt = (prompt.trimEnd() + " " + token).trim()
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                "把图片 / 视频 / 音频节点连到本节点后，可在提示词里用 @图1 / @视频1 / @音频1 引用。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextTertiary
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(14.dp))
                     val models = if (node.type == NodeType.IMAGE_GEN) IMAGE_MODELS else VIDEO_MODELS
                     Text("模型", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
@@ -201,7 +239,8 @@ fun NodeEditorSheet(
                         Spacer(Modifier.height(14.dp))
                         Text("时长（秒）", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                         Spacer(Modifier.height(8.dp))
-                        val durations = if (model == "happywan") listOf(5, 10, 20, 30) else listOf(3, 5, 10)
+                        val durations = if (model == "happywan") listOf(5, 10, 20, 30, 45)
+                        else listOf(3, 5, 10, 15, 30)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             durations.forEach { d ->
                                 SelectChip("${d}s", duration == d) { duration = d }
@@ -261,8 +300,65 @@ fun NodeEditorSheet(
                 NodeType.IMAGE, NodeType.VIDEO, NodeType.AUDIO -> {
                     Text("素材", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                     Spacer(Modifier.height(8.dp))
-                    if (mediaFile == null) {
+                    if (mediaFile == null && mediaUrl.isBlank()) {
                         Text("尚未导入素材，可在画布菜单里导入。", color = TextTertiary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (node.type == NodeType.AUDIO || node.type == NodeType.VIDEO) {
+                        Spacer(Modifier.height(10.dp))
+                        YinggeTextField(
+                            value = mediaUrl,
+                            onValueChange = { mediaUrl = it },
+                            label = if (node.type == NodeType.AUDIO) "公网音频链接（可选）" else "公网视频链接（可选）",
+                            placeholder = if (node.type == NodeType.AUDIO) "https://…/voice.mp3" else "https://…/reference.mp4",
+                            singleLine = true
+                        )
+                        Text(
+                            if (node.type == NodeType.AUDIO)
+                                "可直接作为 HappyWan / Wan3.0 的 @音频参考；本地 TTS 也能以 Base64 直传。"
+                            else "本地视频无法直接当参考视频；填公网 mp4 URL 后可在视频提示词里 @视频1。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary
+                        )
+                    }
+                    if (node.type == NodeType.AUDIO) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("内置参考音频", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        Spacer(Modifier.height(6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            BUILTIN_AUDIO_ASSETS.forEach { asset ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                                        .background(com.yingge.frame.ui.theme.Surface2.copy(alpha = 0.55f))
+                                        .clickable {
+                                            mediaUrl = asset.url
+                                            if (title.isBlank()) title = "${asset.name} · ${asset.tag}"
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "${asset.name} · ${asset.tag}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text("使用", style = MaterialTheme.typography.labelSmall, color = Violet)
+                                }
+                            }
+                        }
+                        Text(
+                            "音频来自百炼官方 CosyVoice 音色试听，第三方平台的配音同源；链接公网可访问。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary
+                        )
+                    }
+                    if (mediaUrl.isNotBlank() && (node.type == NodeType.AUDIO || node.type == NodeType.VIDEO)) {
+                        Spacer(Modifier.height(10.dp))
+                        if (node.type == NodeType.AUDIO) {
+                            AudioUrlPlayerBar(mediaUrl, label = title.ifBlank { "参考音频" })
+                        }
                     }
                 }
             }
