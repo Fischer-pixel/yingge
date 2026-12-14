@@ -1,0 +1,291 @@
+package com.yingge.frame.ui.settings
+
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.yingge.frame.BuildConfig
+import com.yingge.frame.FrameApp
+import com.yingge.frame.data.AppSettings
+import com.yingge.frame.ui.components.GhostButton
+import com.yingge.frame.ui.components.GlassCard
+import com.yingge.frame.ui.components.NeonButton
+import com.yingge.frame.ui.components.SectionHeader
+import com.yingge.frame.ui.components.YinggeTextField
+import com.yingge.frame.ui.theme.Cyan
+import com.yingge.frame.ui.theme.Pink
+import com.yingge.frame.ui.theme.Stroke
+import com.yingge.frame.ui.theme.Surface1
+import com.yingge.frame.ui.theme.Surface2
+import com.yingge.frame.ui.theme.TextPrimary
+import com.yingge.frame.ui.theme.TextSecondary
+import com.yingge.frame.ui.theme.TextTertiary
+import com.yingge.frame.ui.theme.Violet
+
+@Composable
+fun SettingsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext as FrameApp
+    val initial = app.settings.value
+    var form by remember { mutableStateOf(initial) }
+    var showKey by remember { mutableStateOf(false) }
+    var showReset by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Surface1)
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Outlined.ArrowBack, "返回",
+                    tint = TextPrimary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("设置", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+        }
+
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            SectionHeader("连接", "默认值来自构建期 .env；这里保存的覆盖值只在本机生效")
+            GlassCard(corner = 18.dp) {
+                Column(Modifier.padding(14.dp)) {
+                    YinggeTextField(
+                        value = form.apiKey,
+                        onValueChange = { form = form.copy(apiKey = it) },
+                        label = "百炼 API Key",
+                        placeholder = "sk-…",
+                        singleLine = true,
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { showKey = !showKey }) {
+                            Icon(
+                                if (showKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                null,
+                                tint = Violet,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (showKey) "隐藏" else "显示", color = Violet)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            if (initial.apiKey.isBlank()) "未配置" else "已配置",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    YinggeTextField(
+                        value = form.baseUrl,
+                        onValueChange = { form = form.copy(baseUrl = it) },
+                        label = "兼容模式 Base URL",
+                        placeholder = "https://…/compatible-mode/v1",
+                        singleLine = true
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "原生生图 / 视频接口会从该地址自动推导为 /api/v1。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary
+                    )
+                }
+            }
+
+            SectionHeader("模型")
+            GlassCard(corner = 18.dp) {
+                Column(Modifier.padding(14.dp)) {
+                    YinggeTextField(
+                        value = form.llmModel,
+                        onValueChange = { form = form.copy(llmModel = it) },
+                        label = "Agent 模型（OpenAI 兼容）",
+                        placeholder = "qwen3.8-max",
+                        singleLine = true
+                    )
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("思考模式", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                "关闭更快；复杂编排可开启",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextTertiary
+                            )
+                        }
+                        Switch(
+                            checked = form.thinking,
+                            onCheckedChange = { form = form.copy(thinking = it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Cyan,
+                                checkedTrackColor = Violet.copy(alpha = 0.5f),
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = Surface2
+                            )
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    YinggeTextField(
+                        value = form.imageModel,
+                        onValueChange = { form = form.copy(imageModel = it) },
+                        label = "默认生图模型",
+                        singleLine = true
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    YinggeTextField(
+                        value = form.videoModel,
+                        onValueChange = { form = form.copy(videoModel = it) },
+                        label = "默认视频模型",
+                        singleLine = true
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    YinggeTextField(
+                        value = form.ttsModel,
+                        onValueChange = { form = form.copy(ttsModel = it) },
+                        label = "TTS 模型",
+                        singleLine = true
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    YinggeTextField(
+                        value = form.asrModel,
+                        onValueChange = { form = form.copy(asrModel = it) },
+                        label = "STT 模型",
+                        singleLine = true
+                    )
+                }
+            }
+
+            SectionHeader("关于")
+            GlassCard(corner = 18.dp) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Violet.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("影", color = Violet, style = MaterialTheme.typography.titleSmall)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text("影格 · 一格一镜，一画成片", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                "版本 ${BuildConfig.VERSION_NAME} · 数据全部保存在本机",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextTertiary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(Icons.Outlined.Info, null, tint = TextTertiary, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "云端只负责推理：生图、生视频、语音合成/识别与 Agent。画布、素材、技能与聊天记录都以文件形式保存在应用私有目录，卸载即删除。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GhostButton("恢复构建默认", icon = Icons.Outlined.Refresh, modifier = Modifier.weight(1f)) {
+                    showReset = true
+                }
+                NeonButton("保存设置", modifier = Modifier.weight(1.2f)) {
+                    app.settings.save(form)
+                    Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    if (showReset) {
+        AlertDialog(
+            onDismissRequest = { showReset = false },
+            containerColor = Surface1,
+            title = { Text("恢复构建默认？", color = TextPrimary) },
+            text = { Text("将清除本机覆盖值，回到 .env 注入的 Key 与地址。", color = TextSecondary) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showReset = false
+                    app.settings.resetToBuild()
+                    form = app.settings.value
+                    Toast.makeText(context, "已恢复", Toast.LENGTH_SHORT).show()
+                }) { Text("恢复", color = Pink) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReset = false }) { Text("取消", color = TextSecondary) }
+            }
+        )
+    }
+}
