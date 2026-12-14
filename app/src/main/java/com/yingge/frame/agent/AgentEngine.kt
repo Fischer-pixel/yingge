@@ -1,0 +1,393 @@
+package com.yingge.frame.agent
+
+import com.yingge.frame.cloud.CloudAigc
+import com.yingge.frame.data.CanvasNode
+import com.yingge.frame.data.NodeType
+import com.yingge.frame.data.ProjectRepository
+import com.yingge.frame.data.SettingsStore
+import com.yingge.frame.data.Skill
+import com.yingge.frame.data.SkillStore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * Agent 编排循环：OpenAI 兼容 function calling，工具直接操作本地画布。
+ * 只把用户/助手文本回灌历史，画布事实每轮通过系统提示刷新。
+ */
+class AgentEngine(
+    private val repo: ProjectRepository,
+    private val settingsStore: SettingsStore,
+    private val skillStore: SkillStore
+) {
+
+    data class ToolEvent(val name: String, val summary: String, val ok: Boolean)
+
+    suspend fun run(
+        userText: String,
+        skill: Skill?,
+        onTool: (ToolEvent) -> Unit
+    ): String {
+        val project = repo.current.value ?: throw IllegalStateException("请先新建或打开一个作品")
+        val settings = settingsStore.value
+        if (settings.apiKey.isBlank()) throw IllegalStateException("请先在「设置」里配置 API Key")
+
+        val messages = JSONArray()
+        messages.put(JSONObject().put("role", "system").put("content", systemPrompt(skill = skill)))
+
+        val history = project.messages
+            .filter { it.role == "user" || it.role == "assistant" }
+            .let { list ->
+                if (list.lastOrNull()?.let { it.role == "user" && it.content == userText } == true) {
+                    list.dropLast(1)
+                } else list
+            }
+        history.takeLast(24)
+            .forEach { messages.put(JSONObject().put("role", it.role).put("content", it.content)) }
+        messages.put(JSONObject().put("role", "user").put("content", userText))
+
+        val toolDefs = toolDefinitions(skill)
+        val names = toolDefs.map { it.first }.toSet()
+
+        var finalText = ""
+        var rounds = 0
+        while (rounds < 8) {
+            rounds++
+            val resp = CloudAigc.chat(
+                settings,
+                settings.llmModel,
+                messages,
+                JSONArray().also { arr -> toolDefs.forEach { arr.put(it.second) } },
+                settings.thinking
+            )
+            val message = resp.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?: throw IllegalStateException(resp.optString("message", "模型未返回结果"))
+            val content = message.optString("content", "")
+            val toolCalls = message.optJSONArray("tool_calls")
+
+            val assistant = JSONObject().put("role", "assistant").put("content", content)
+            if (toolCalls != null && toolCalls.length() > 0) {
+                assistant.put("tool_calls", toolCalls)
+            }
+            messages.put(assistant)
+
+            if (toolCalls == null || toolCalls.length() == 0) {
+                finalText = content.ifBlank { "已完成。" }
+                break
+            }
+
+            for (i in 0 until toolCalls.length()) {
+                val call = toolCalls.optJSONObject(i) ?: continue
+                val callId = call.optString("id", UUID.randomUUID().toString())
+                val fn = call.optJSONObject("function") ?: continue
+                val name = fn.optString("name")
+                val args = runCatching { JSONObject(fn.optString("arguments", "{}")) }.getOrDefault(JSONObject())
+                val result = if (name !in names) {
+                    """{"ok":false,"error":"工具未授权或不存在"}"""
+                } else {
+                    runCatching { executeTool(name, args) }
+                        .getOrElse { """{"ok":false,"error":${JSONObject.quote(it.message ?: "执行失败")}}""" }
+                }
+                val ok = runCatching { JSONObject(result).optBoolean("ok", false) }.getOrDefault(false)
+                onTool(ToolEvent(name, summarize(result), ok))
+                messages.put(
+                    JSONObject()
+                        .put("role", "tool")
+                        .put("tool_call_id", callId)
+                        .put("content", result)
+                )
+            }
+        }
+        if (finalText.isBlank()) finalText = "工具调用已达上限，请到画布查看结果，或继续吩咐我下一步。"
+        return finalText
+    }
+
+    // ---------------- 系统提示 ----------------
+
+    private fun systemPrompt(skill: Skill?): String {
+        val p = repo.current.value
+        val nodes = p?.nodes ?: emptyList()
+        val edges = p?.edges ?: emptyList()
+        val skillNames = skillStore.installedSkills().joinToString("、") { it.name }
+        val canvas = buildString {
+            appendLine("节点（共 ${nodes.size} 个）：")
+            nodes.take(40).forEach { n ->
+                appendLine(
+                    "- id=${n.id} 类型=${n.type.name} 标题=${n.title.ifBlank { "未命名" }} " +
+                        "位置=(${n.x.toInt()},${n.y.toInt()}) 状态=${n.status.name} " +
+                        "prompt=${n.prompt.take(80).replace("\n", " ")} 文本=${n.text.take(60).replace("\n", " ")}"
+                )
+            }
+            appendLine("连线（共 ${edges.size} 条）：")
+            edges.take(60).forEach { appendLine("- ${it.from} -> ${it.to}") }
+        }
+        return buildString {
+            appendLine("你是「影格」的 AI 短剧 Agent，在手机无限画布上工作。画布坐标系：x 向右、y 向下，单位是 dp。")
+            appendLine("你可以调用工具创建节点、连线、执行节点。所有生成结果都保存在用户手机本地。")
+            appendLine("节点类型：text 文本、image_gen 生图、video_gen 生视频、tts 配音、stt 转写、image 图片、video 视频、audio 音频。")
+            appendLine("新增节点请排布成清晰的从左到右的流程，避免重叠：一般 x=80 + 260*列，y=120 + 200*行。")
+            appendLine("回答简洁、具体，不要编造已经完成的结果；执行中的生成任务要告诉用户在画布等待。")
+            appendLine("已安装技能：$skillNames")
+            if (skill != null) {
+                appendLine("---- 当前技能：${skill.name} ----")
+                appendLine(skill.systemPrompt)
+            }
+            appendLine("---- 画布现状 ----")
+            append(canvas)
+        }
+    }
+
+    // ---------------- 工具定义 ----------------
+
+    private fun toolDefinitions(skill: Skill?): List<Pair<String, JSONObject>> {
+        val all = listOf(
+            tool(
+                "get_canvas", "读取画布上的节点与连线，返回每个节点的 id、类型、标题、位置、状态和文本摘要。",
+                JSONObject().put("type", "object").put("properties", JSONObject())
+            ),
+            tool(
+                "add_node", "在画布上创建一个节点，不执行。返回节点 id。",
+                JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties", JSONObject()
+                            .put("type", JSONObject().put("type", "string")
+                                .put("enum", JSONArray(listOf("text", "image_gen", "video_gen", "tts", "stt"))))
+                            .put("title", JSONObject().put("type", "string"))
+                            .put("prompt", JSONObject().put("type", "string").put("description", "画面描述 / 文本内容 / 配音文本"))
+                            .put("x", JSONObject().put("type", "number"))
+                            .put("y", JSONObject().put("type", "number"))
+                    )
+                    .put("required", JSONArray(listOf("type")))
+            ),
+            tool(
+                "connect_nodes", "把两个节点连接起来，数据从 from 流向 to。",
+                JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties", JSONObject()
+                            .put("from_id", JSONObject().put("type", "string"))
+                            .put("to_id", JSONObject().put("type", "string"))
+                    )
+                    .put("required", JSONArray(listOf("from_id", "to_id")))
+            ),
+            tool(
+                "run_node", "执行一个节点（生图 / 生视频 / 配音 / 转写），异步开始，立即返回。",
+                JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties", JSONObject().put("node_id", JSONObject().put("type", "string"))
+                    )
+                    .put("required", JSONArray(listOf("node_id")))
+            ),
+            tool(
+                "generate_image", "创建并立即执行一个生图节点。",
+                JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties", JSONObject()
+                            .put("prompt", JSONObject().put("type", "string"))
+                            .put("title", JSONObject().put("type", "string"))
+                            .put("size", JSONObject().put("type", "string").put("description", "如 1024*1024 / 720*1280"))
+                    )
+                    .put("required", JSONArray(listOf("prompt")))
+            ),
+            tool(
+                "generate_video", "创建并立即执行一个生视频节点；可选指定首帧图片节点。",
+                JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties", JSONObject()
+                            .put("prompt", JSONObject().put("type", "string"))
+                            .put("title", JSONObject().put("type", "string"))
+                            .put("first_frame_node_id", JSONObject().put("type", "string"))
+                            .put("duration", JSONObject().put("type", "integer"))
+                    )
+                    .put("required", JSONArray(listOf("prompt")))
+            ),
+            tool(
+                "generate_tts", "创建并立即执行一个配音节点。",
+                JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties", JSONObject()
+                            .put("text", JSONObject().put("type", "string"))
+                            .put("voice", JSONObject().put("type", "string"))
+                            .put("title", JSONObject().put("type", "string"))
+                    )
+                    .put("required", JSONArray(listOf("text")))
+            )
+        )
+        val allowed = skill?.allowedTools?.takeIf { it.isNotEmpty() }?.toSet()
+            ?: return all
+        return all.filter { it.first in allowed || it.first == "get_canvas" }
+    }
+
+    private fun tool(name: String, description: String, parameters: JSONObject): Pair<String, JSONObject> =
+        name to JSONObject()
+            .put("type", "function")
+            .put(
+                "function", JSONObject()
+                    .put("name", name)
+                    .put("description", description)
+                    .put("parameters", parameters)
+            )
+
+    // ---------------- 工具执行 ----------------
+
+    private fun executeTool(name: String, args: JSONObject): String {
+        val project = repo.current.value ?: return err("没有打开的作品")
+        return when (name) {
+            "get_canvas" -> {
+                val nodes = JSONArray()
+                project.nodes.forEach { n ->
+                    nodes.put(
+                        JSONObject()
+                            .put("id", n.id)
+                            .put("type", n.type.name.lowercase())
+                            .put("title", n.title)
+                            .put("x", n.x)
+                            .put("y", n.y)
+                            .put("status", n.status.name)
+                            .put("prompt", n.prompt.take(160))
+                            .put("text", n.text.take(160))
+                    )
+                }
+                JSONObject().put("ok", true).put("nodes", nodes)
+                    .put("edges", JSONArray().also { arr ->
+                        project.edges.forEach { arr.put(JSONObject().put("from", it.from).put("to", it.to)) }
+                    }).toString()
+            }
+
+            "add_node" -> {
+                val type = parseType(args.optString("type", "text"))
+                val pos = nextPosition(project.nodes)
+                val node = CanvasNode(
+                    type = type,
+                    x = args.optDouble("x", pos.first.toDouble()).toFloat(),
+                    y = args.optDouble("y", pos.second.toDouble()).toFloat(),
+                    title = args.optString("title", defaultTitle(type)),
+                    prompt = args.optString("prompt")
+                )
+                repo.addNode(node)
+                ok("已创建节点", "node_id" to node.id)
+            }
+
+            "connect_nodes" -> {
+                val from = args.optString("from_id")
+                val to = args.optString("to_id")
+                val success = repo.connect(from, to)
+                if (success) ok("已连线") else err("连线失败：节点不存在或相同")
+            }
+
+            "run_node" -> {
+                val id = args.optString("node_id")
+                val node = repo.nodeById(id) ?: return err("节点不存在")
+                if (!node.type.isGenerator) return err("该节点不是可执行节点")
+                repo.runNode(id)
+                ok("已开始执行", "node_id" to id)
+            }
+
+            "generate_image" -> {
+                val prompt = args.optString("prompt")
+                if (prompt.isBlank()) return err("prompt 不能为空")
+                val pos = nextPosition(project.nodes)
+                val node = CanvasNode(
+                    type = NodeType.IMAGE_GEN,
+                    x = pos.first,
+                    y = pos.second,
+                    title = args.optString("title", "AI 画面"),
+                    prompt = prompt,
+                    size = args.optString("size", "1024*1024")
+                )
+                repo.addNode(node)
+                repo.runNode(node.id)
+                ok("生图已开始", "node_id" to node.id)
+            }
+
+            "generate_video" -> {
+                val prompt = args.optString("prompt")
+                if (prompt.isBlank()) return err("prompt 不能为空")
+                val pos = nextPosition(project.nodes)
+                val node = CanvasNode(
+                    type = NodeType.VIDEO_GEN,
+                    x = pos.first,
+                    y = pos.second,
+                    title = args.optString("title", "AI 视频"),
+                    prompt = prompt,
+                    duration = args.optInt("duration", 5)
+                )
+                repo.addNode(node)
+                args.optString("first_frame_node_id").takeIf { it.isNotBlank() }?.let { src ->
+                    repo.connect(src, node.id)
+                }
+                repo.runNode(node.id)
+                ok("生视频已开始", "node_id" to node.id)
+            }
+
+            "generate_tts" -> {
+                val text = args.optString("text")
+                if (text.isBlank()) return err("text 不能为空")
+                val pos = nextPosition(project.nodes)
+                val node = CanvasNode(
+                    type = NodeType.TTS,
+                    x = pos.first,
+                    y = pos.second,
+                    title = args.optString("title", "AI 配音"),
+                    prompt = text,
+                    voice = args.optString("voice", "longanlingxin")
+                )
+                repo.addNode(node)
+                repo.runNode(node.id)
+                ok("配音已开始", "node_id" to node.id)
+            }
+
+            else -> err("未知工具")
+        }
+    }
+
+    private fun parseType(raw: String): NodeType = when (raw.lowercase()) {
+        "text", "script" -> NodeType.TEXT
+        "image_gen", "imagegen", "image" -> NodeType.IMAGE_GEN
+        "video_gen", "videogen", "video" -> NodeType.VIDEO_GEN
+        "tts", "audio" -> NodeType.TTS
+        "stt" -> NodeType.STT
+        else -> NodeType.TEXT
+    }
+
+    private fun defaultTitle(type: NodeType): String = when (type) {
+        NodeType.TEXT -> "文本"
+        NodeType.IMAGE_GEN -> "AI 画面"
+        NodeType.VIDEO_GEN -> "AI 视频"
+        NodeType.TTS -> "AI 配音"
+        NodeType.STT -> "语音转写"
+        else -> "节点"
+    }
+
+    private fun nextPosition(nodes: List<CanvasNode>): Pair<Float, Float> {
+        if (nodes.isEmpty()) return 80f to 120f
+        val maxX = nodes.maxOf { it.x }
+        val countAtX = nodes.count { it.x == maxX }
+        if (countAtX >= 3) return (maxX + 260f) to 120f
+        return maxX to (120f + countAtX * 220f)
+    }
+
+    private fun ok(message: String, vararg extra: Pair<String, Any>): String {
+        val o = JSONObject().put("ok", true).put("message", message)
+        extra.forEach { (k, v) -> o.put(k, v) }
+        return o.toString()
+    }
+
+    private fun err(message: String): String = JSONObject().put("ok", false).put("error", message).toString()
+
+    private fun summarize(result: String): String {
+        val o = runCatching { JSONObject(result) }.getOrNull()
+            ?: return "完成"
+        if (!o.optBoolean("ok", false)) return o.optString("error", "失败")
+        val base = o.optString("message", "完成")
+        val id = o.optString("node_id")
+        return if (id.isNotBlank()) "$base · ${id.take(6)}" else base
+    }
+}
