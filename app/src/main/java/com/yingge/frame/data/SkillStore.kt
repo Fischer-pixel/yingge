@@ -8,26 +8,56 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-/** 技能仓库：内置技能 + 本地导入（JSON Manifest），安装状态保存在本机。 */
-class SkillStore(context: Context) {
+/** 技能仓库：内置技能 + 本地导入（JSON / SKILL.md），安装状态保存在本机。 */
+class SkillStore(private val context: Context) {
 
     private val dir = File(context.filesDir, "yingge/skills").apply { mkdirs() }
     private val prefs = context.getSharedPreferences("yingge_skills", Context.MODE_PRIVATE)
+    private val assetSkills by lazy { loadAssetSkills() }
 
     private val _skills = MutableStateFlow<List<Skill>>(emptyList())
     val skills: StateFlow<List<Skill>> = _skills.asStateFlow()
 
     init {
+        seedNewBuiltins()
         reload()
+    }
+
+    /** 老用户升级：把新增的 SKILL.md 内置技能补进已安装集合一次。 */
+    private fun seedNewBuiltins() {
+        if (prefs.getBoolean("seed_builtin_v2", false)) return
+        val set = prefs.getStringSet("installed_builtins", null)
+            ?.toMutableSet()
+            ?: mutableSetOf("storyboard", "shot2video")
+        set.add("happywan-pe")
+        set.add("wan3-video-guide")
+        prefs.edit()
+            .putStringSet("installed_builtins", set)
+            .putBoolean("seed_builtin_v2", true)
+            .apply()
     }
 
     private fun reload() {
         val installedBuiltins = prefs.getStringSet("installed_builtins", null)
             ?.toMutableSet()
-            ?: mutableSetOf("storyboard", "shot2video")
-        val imported = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?: mutableSetOf("storyboard", "shot2video", "happywan-pe", "wan3-video-guide")
+        val disabledCustoms = prefs.getStringSet("disabled_custom_skills", null).orEmpty()
+        val imported = dir.listFiles { f -> f.isFile && (f.name.endsWith(".json") || f.name.endsWith(".md")) }
             ?.mapNotNull { f ->
-                runCatching { Skill.fromJson(JSONObject(f.readText())) }.getOrNull()?.copy(builtin = false)
+                runCatching {
+                    val parsed = if (f.name.endsWith(".md")) {
+                        parseSkillMarkdown(f.readText()).copy(builtin = false, format = "md")
+                    } else {
+                        Skill.fromJson(JSONObject(f.readText())).copy(builtin = false)
+                    }
+                    // MD 文件没有安装态，以本地卸载记录为准；JSON 同时兼容旧的 installed 字段。
+                    val installed = if (f.name.endsWith(".md")) {
+                        parsed.id !in disabledCustoms
+                    } else {
+                        parsed.installed && parsed.id !in disabledCustoms
+                    }
+                    parsed.copy(installed = installed)
+                }.getOrNull()
             }
             ?: emptyList()
 
@@ -50,6 +80,11 @@ class SkillStore(context: Context) {
             set.add(id)
             prefs.edit().putStringSet("installed_builtins", set).apply()
         } else {
+            val disabled = prefs.getStringSet("disabled_custom_skills", null)
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            disabled.remove(id)
+            prefs.edit().putStringSet("disabled_custom_skills", disabled).apply()
             save(s.copy(installed = true))
         }
         reload()
@@ -64,18 +99,31 @@ class SkillStore(context: Context) {
             set.remove(id)
             prefs.edit().putStringSet("installed_builtins", set).apply()
         } else {
+            val disabled = prefs.getStringSet("disabled_custom_skills", null)
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            disabled.add(id)
+            prefs.edit().putStringSet("disabled_custom_skills", disabled).apply()
             save(s.copy(installed = false))
         }
         reload()
     }
 
-    fun importJson(text: String): Skill {
-        val obj = JSONObject(text)
-        val raw = Skill.fromJson(obj)
-        val id = if (raw.id.isBlank() || byId(raw.id) != null) "custom-${UUID.randomUUID().toString().take(8)}" else raw.id
+    /** 兼容旧入口：导入 JSON Manifest。 */
+    fun importJson(text: String): Skill = importText(text, "skill.json")
+
+    /** 按内容自动识别 SKILL.md 或 JSON Manifest。 */
+    fun importText(text: String, fileName: String? = null): Skill {
+        val isMd = fileName?.endsWith(".md", true) == true ||
+            text.trimStart().startsWith("---") ||
+            (text.trimStart().startsWith("#") && !text.trimStart().startsWith("{"))
+        val raw = if (isMd) parseSkillMarkdown(text) else Skill.fromJson(JSONObject(text))
+        val id = if (raw.id.isBlank() || byId(raw.id) != null) {
+            "custom-${UUID.randomUUID().toString().take(8)}"
+        } else raw.id
         val skill = raw.copy(id = id, builtin = false, installed = true)
         require(skill.name.isNotBlank() && skill.systemPrompt.isNotBlank()) {
-            "技能 JSON 需要 name 与 systemPrompt 字段"
+            if (isMd) "SKILL.md 需要 name 与正文提示词" else "技能 JSON 需要 name 与 systemPrompt 字段"
         }
         save(skill)
         reload()
@@ -83,14 +131,115 @@ class SkillStore(context: Context) {
     }
 
     private fun save(skill: Skill) {
-        File(dir, "${skill.id}.json").writeText(skill.toJson().toString(2))
+        val md = skill.format == "md"
+        File(dir, "${skill.id}.${if (md) "md" else "json"}").writeText(
+            if (md) exportMarkdown(skill) else skill.toJson().toString(2)
+        )
     }
 
     /** 导出为可分享的 JSON（去掉安装态） */
     fun exportJson(skill: Skill): String =
         skill.copy(installed = false, builtin = false).toJson().toString(2)
 
-    private fun builtinSkills(): List<Skill> = listOf(
+    /** 导出为 SKILL.md：YAML frontmatter + 系统提示正文。 */
+    fun exportMarkdown(skill: Skill): String {
+        val tools = if (skill.allowedTools.isEmpty()) "" else skill.allowedTools.joinToString(", ")
+        val meta = buildList {
+            add("name: ${skill.id}")
+            add("title: ${skill.name}")
+            add("description: ${skill.description.replace("\n", " ")}")
+            add("emoji: ${skill.emoji}")
+            if (tools.isNotBlank()) add("allowed-tools: $tools")
+        }.joinToString("\n")
+        return "---\n$meta\n---\n\n${skill.systemPrompt.trim()}\n"
+    }
+
+    // ---------------- SKILL.md ----------------
+
+    private fun parseSkillMarkdown(raw: String): Skill {
+        val text = raw.replace("\r\n", "\n").trim()
+        var meta = emptyMap<String, String>()
+        var body = text
+        if (text.startsWith("---")) {
+            val end = text.indexOf("\n---", 3)
+            if (end > 0) {
+                val head = text.substring(3, end).trim()
+                body = text.substring(end + 4).trim()
+                meta = parseFrontmatter(head)
+            }
+        }
+        val name = meta["title"]?.takeIf { it.isNotBlank() }
+            ?: meta["name"]?.takeIf { it.isNotBlank() }
+            ?: body.lineSequence().firstOrNull { it.startsWith("#") }
+                ?.removePrefix("#")?.trim()
+            ?: "未命名技能"
+        val id = meta["id"]?.takeIf { it.isNotBlank() }
+            ?: slug(meta["name"]?.takeIf { it.isNotBlank() } ?: name)
+        val tools = (meta["allowed-tools"] ?: meta["allowedtools"] ?: meta["allowed_tools"])
+            ?.split(',', '，', ' ')
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() && it != "[]" }
+            ?: emptyList()
+        val desc = meta["description"]?.takeIf { it.isNotBlank() }
+            ?: body.lineSequence().dropWhile { it.isBlank() || it.startsWith("#") }
+                .firstOrNull { it.isNotBlank() }?.take(120) ?: ""
+        return Skill(
+            id = id,
+            name = name.removePrefix("happywan-pe · ").ifBlank { name },
+            emoji = meta["emoji"]?.take(2)?.ifBlank { null } ?: "✦",
+            description = desc,
+            systemPrompt = body,
+            allowedTools = tools,
+            builtin = false,
+            installed = true,
+            format = "md"
+        )
+    }
+
+    private fun parseFrontmatter(head: String): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        var currentKey: String? = null
+        head.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("- ") && currentKey != null -> {
+                    val old = map[currentKey].orEmpty()
+                    map[currentKey!!] = (old + "," + trimmed.removePrefix("- ").trim()).trim(',')
+                }
+                trimmed.contains(":") -> {
+                    val key = trimmed.substringBefore(":").trim().lowercase()
+                    val value = trimmed.substringAfter(":").trim().trim('"', '\'')
+                    map[key] = value
+                    currentKey = key
+                }
+            }
+        }
+        return map
+    }
+
+    private fun slug(raw: String): String {
+        val s = raw.lowercase()
+            .replace(Regex("[^a-z0-9\\u4e00-\\u9fa5]+"), "-")
+            .trim('-')
+        return s.ifBlank { "skill-${UUID.randomUUID().toString().take(6)}" }
+    }
+
+    // ---------------- 内置技能 ----------------
+
+    private fun loadAssetSkills(): List<Skill> {
+        val files = listOf(
+            "skills/happywan-pe.md" to "happywan-pe",
+            "skills/wan3-video.md" to "wan3-video-guide"
+        )
+        return files.mapNotNull { (path, id) ->
+            runCatching {
+                val text = context.assets.open(path).bufferedReader().use { it.readText() }
+                parseSkillMarkdown(text).copy(id = id, builtin = true)
+            }.getOrNull()
+        }
+    }
+
+    private fun builtinSkills(): List<Skill> = assetSkills + listOf(
         Skill(
             id = "storyboard",
             name = "短剧分镜师",

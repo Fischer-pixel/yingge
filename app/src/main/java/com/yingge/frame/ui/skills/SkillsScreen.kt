@@ -2,6 +2,8 @@ package com.yingge.frame.ui.skills
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yingge.frame.FrameApp
@@ -77,22 +80,46 @@ fun SkillsScreen(onBack: () -> Unit) {
     val skills by app.skills.skills.collectAsStateWithLifecycle()
     var detail by remember { mutableStateOf<Skill?>(null) }
     var showFormat by remember { mutableStateOf(false) }
+    var exportSkill by remember { mutableStateOf<Skill?>(null) }
 
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+
+    fun fileName(uri: Uri): String {
+        val cursor = context.contentResolver.query(uri, null, null, null, null)
+        cursor?.use {
+            val idx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && it.moveToFirst()) return it.getString(idx)
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "skill.md"
+    }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             runCatching {
+                val name = fileName(uri)
                 val text = context.contentResolver.openInputStream(uri)
                     ?.bufferedReader()?.use { it.readText() }
                     ?: throw IllegalStateException("无法读取文件")
-                app.skills.importJson(text)
+                app.skills.importText(text, name)
             }.onSuccess { skill ->
                 toast("已安装：${skill.name}")
             }.onFailure { e ->
                 toast("导入失败：${e.message}")
             }
         }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        val skill = exportSkill
+        if (uri != null && skill != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(app.skills.exportMarkdown(skill).toByteArray())
+                } ?: throw IllegalStateException("无法写入文件")
+            }.onSuccess { toast("已导出 ${skill.id}.md") }
+                .onFailure { toast("导出失败：${it.message}") }
+        }
+        exportSkill = null
     }
 
     LazyColumn(
@@ -147,7 +174,7 @@ fun SkillsScreen(onBack: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text("安装自定义技能", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                "导入一个 JSON Manifest，就能让 Agent 按你的方法工作",
+                                "上传 SKILL.md 或 JSON Manifest，让 Agent 按你的方法工作",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextTertiary
                             )
@@ -155,7 +182,7 @@ fun SkillsScreen(onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GhostButton("导入 JSON", icon = Icons.Outlined.Upload, modifier = Modifier.weight(1f)) {
+                        GhostButton("导入 SKILL.md", icon = Icons.Outlined.Upload, modifier = Modifier.weight(1f)) {
                             importLauncher.launch("*/*")
                         }
                         GhostButton("格式说明", icon = Icons.Outlined.Info, modifier = Modifier.weight(1f)) {
@@ -270,14 +297,24 @@ fun SkillsScreen(onBack: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val cm = context.getSystemService(ClipboardManager::class.java)
-                    cm.setPrimaryClip(ClipData.newPlainText("影格技能", app.skills.exportJson(skill)))
-                    toast("技能 JSON 已复制")
-                }) {
-                    Icon(Icons.Outlined.ContentCopy, null, tint = Violet, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("复制 JSON", color = Violet)
+                Row {
+                    TextButton(onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm.setPrimaryClip(ClipData.newPlainText("影格技能", app.skills.exportJson(skill)))
+                        toast("技能 JSON 已复制")
+                    }) {
+                        Icon(Icons.Outlined.ContentCopy, null, tint = TextSecondary, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("复制 JSON", color = TextSecondary)
+                    }
+                    TextButton(onClick = {
+                        exportSkill = skill
+                        exportLauncher.launch("${skill.id}.md")
+                    }) {
+                        Icon(Icons.Outlined.Download, null, tint = Violet, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("下载 SKILL.md", color = Violet)
+                    }
                 }
             },
             dismissButton = {
@@ -290,15 +327,15 @@ fun SkillsScreen(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { showFormat = false },
             containerColor = Surface1,
-            title = { Text("技能 JSON 格式", color = TextPrimary) },
+            title = { Text("SKILL.md 格式", color = TextPrimary) },
             text = {
                 Column(
                     Modifier
-                        .height(360.dp)
+                        .height(380.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        "把下面内容保存为 .json 后导入。systemPrompt 是技能的方法说明；allowedTools 限定它能调用的画布工具。",
+                        "SKILL.md = YAML frontmatter + 系统提示正文。保存为 .md 后导入；也兼容旧的 JSON Manifest。",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -312,22 +349,17 @@ fun SkillsScreen(onBack: () -> Unit) {
                     ) {
                         Text(
                             """
-{
-  "id": "my-skill",
-  "name": "我的导演技能",
-  "emoji": "✦",
-  "description": "一句话说明",
-  "systemPrompt": "你是……请先 get_canvas，然后用 add_node 创建节点……",
-  "allowedTools": [
-    "get_canvas",
-    "add_node",
-    "connect_nodes",
-    "run_node",
-    "generate_image",
-    "generate_video",
-    "generate_tts"
-  ]
-}
+---
+name: my-skill
+title: 我的导演技能
+emoji: ✦
+description: 一句话说明
+allowed-tools: get_canvas, add_node, connect_nodes, run_node, generate_image, generate_video
+---
+
+你是短剧导演。先调用 get_canvas 读取画布，
+再把剧本拆成镜头，用 add_node 创建生图 / 生视频节点，
+用 connect_nodes 连线，必要时 run_node 执行。
 """.trimIndent(),
                             style = MaterialTheme.typography.labelSmall,
                             color = Cyan
@@ -335,7 +367,7 @@ fun SkillsScreen(onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "提示：技能不包含可执行代码，只是提示词与工具白名单，安装不会有额外权限风险。",
+                        "提示：技能不包含可执行代码，只是提示词与工具白名单；allowed-tools 留空表示不限制。",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary
                     )
@@ -371,7 +403,14 @@ private fun SkillCard(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(skill.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text(
+                            skill.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                         if (skill.builtin) {
                             Spacer(Modifier.width(6.dp))
                             Box(
@@ -386,6 +425,20 @@ private fun SkillCard(
                                     color = TextTertiary
                                 )
                             }
+                        }
+                        Spacer(Modifier.width(5.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Cyan.copy(alpha = 0.10f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                if (skill.format == "md") "MD" else "JSON",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Cyan,
+                                maxLines = 1
+                            )
                         }
                     }
                     Text(
