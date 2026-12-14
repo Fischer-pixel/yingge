@@ -1,0 +1,431 @@
+package com.yingge.frame.cloud
+
+import android.graphics.Bitmap
+import android.util.Base64
+import com.yingge.frame.data.AppSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+
+/**
+ * 百炼（DashScope）云端能力：生图 / 视频 / TTS / STT / LLM。
+ * 密钥与地址来自设置（构建期 .env 注入，应用内可覆盖）。所有产物由调用方存入本地。
+ */
+object CloudAigc {
+
+    class ApiException(message: String) : IOException(message)
+
+    /** 兼容模式地址推导出原生接口根 */
+    fun apiRoot(baseUrl: String): String {
+        val base = baseUrl.trim().trimEnd('/')
+        val i = base.indexOf("/compatible-mode")
+        if (i > 0) return base.substring(0, i) + "/api/v1"
+        val j = base.indexOf("/api/v1")
+        if (j > 0) return base.substring(0, j) + "/api/v1"
+        return "https://dashscope.aliyuncs.com/api/v1"
+    }
+
+    fun compatBase(baseUrl: String): String {
+        val base = baseUrl.trim().trimEnd('/')
+        if (base.isEmpty()) return "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        if (base.endsWith("/chat/completions")) return base.removeSuffix("/chat/completions")
+        return base
+    }
+
+    // ---------------- 生图 ----------------
+
+    suspend fun generateImage(
+        settings: AppSettings,
+        prompt: String,
+        model: String,
+        size: String,
+        onProgress: (String) -> Unit = {}
+    ): ByteArray = withContext(Dispatchers.IO) {
+        requireKey(settings)
+        onProgress("正在请求云端模型…")
+        val content = JSONObject().put("text", prompt)
+        val message = JSONObject()
+            .put("role", "user")
+            .put("content", JSONArray().put(content))
+        val body = JSONObject()
+            .put("model", model)
+            .put("input", JSONObject().put("messages", JSONArray().put(message)))
+            .put(
+                "parameters", JSONObject()
+                    .put("size", size)
+                    .put("n", 1)
+                    .put("watermark", false)
+                    .put("prompt_extend", true)
+            )
+        val resp = postJson(
+            settings,
+            "${apiRoot(settings.baseUrl)}/services/aigc/multimodal-generation/generation",
+            body,
+            180_000
+        )
+        val url = firstImageUrl(resp)
+            ?: throw ApiException(errorText(resp, "云端未返回图片"))
+        onProgress("正在下载生成结果…")
+        download(url, 180_000)
+    }
+
+    private fun firstImageUrl(resp: JSONObject): String? {
+        val output = resp.optJSONObject("output") ?: return null
+        val choices = output.optJSONArray("choices") ?: return null
+        for (i in 0 until choices.length()) {
+            val message = choices.optJSONObject(i)?.optJSONObject("message") ?: continue
+            val content = message.optJSONArray("content") ?: continue
+            for (j in 0 until content.length()) {
+                val item = content.optJSONObject(j) ?: continue
+                val url = item.optString("image")
+                if (item.optString("type") == "image" && url.isNotEmpty()) return url
+            }
+        }
+        return null
+    }
+
+    // ---------------- 视频 ----------------
+
+    suspend fun startVideo(
+        settings: AppSettings,
+        model: String,
+        prompt: String,
+        resolution: String,
+        durationSec: Int,
+        firstFrameDataUri: String?,
+        onProgress: (String) -> Unit = {}
+    ): String = withContext(Dispatchers.IO) {
+        requireKey(settings)
+        val input = JSONObject().put("prompt", prompt)
+        if (firstFrameDataUri != null) {
+            input.put(
+                "media",
+                JSONArray().put(
+                    JSONObject().put("type", "first_frame").put("url", firstFrameDataUri)
+                )
+            )
+        }
+        val body = JSONObject()
+            .put("model", model)
+            .put("input", input)
+            .put(
+                "parameters", JSONObject()
+                    .put("resolution", resolution)
+                    .put("duration", durationSec)
+                    .put("watermark", false)
+                    .put("prompt_extend", true)
+            )
+        onProgress("正在提交视频任务…")
+        val resp = postJson(
+            settings,
+            "${apiRoot(settings.baseUrl)}/services/aigc/video-generation/video-synthesis",
+            body,
+            60_000,
+            async = true
+        )
+        val taskId = resp.optJSONObject("output")?.optString("task_id").orEmpty()
+        if (taskId.isEmpty()) throw ApiException(errorText(resp, "未返回视频任务 ID"))
+        taskId
+    }
+
+    data class VideoStatus(
+        val state: Int,          // 0 running, 1 succeeded, 2 failed
+        val statusText: String,
+        val videoUrl: String? = null,
+        val error: String? = null
+    )
+
+    suspend fun queryVideo(settings: AppSettings, taskId: String): VideoStatus =
+        withContext(Dispatchers.IO) {
+            val resp = request(
+                settings, "GET", "${apiRoot(settings.baseUrl)}/tasks/$taskId",
+                null, 30_000
+            )
+            val output = resp.optJSONObject("output")
+                ?: throw ApiException(errorText(resp, "任务状态解析失败"))
+            when (output.optString("task_status")) {
+                "SUCCEEDED" -> VideoStatus(1, "已完成", output.optString("video_url"))
+                "FAILED" -> VideoStatus(
+                    2, "失败", null,
+                    (output.optString("code") + " " + output.optString("message")).trim()
+                )
+                "CANCELED" -> VideoStatus(2, "已取消", null, "任务已被取消")
+                "PENDING" -> VideoStatus(0, "排队中")
+                "RUNNING" -> VideoStatus(0, "正在生成")
+                else -> VideoStatus(0, output.optString("task_status", "处理中"))
+            }
+        }
+
+    suspend fun cancelVideoQuietly(settings: AppSettings, taskId: String) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = open(settings, "${apiRoot(settings.baseUrl)}/tasks/$taskId/cancel", "POST", 10_000)
+                try {
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.doOutput = true
+                    conn.outputStream.close()
+                    conn.inputStream.close()
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        }
+    }
+
+    // ---------------- TTS ----------------
+
+    /** @return 音频字节 + 扩展名（mp3） */
+    suspend fun tts(
+        settings: AppSettings,
+        text: String,
+        voice: String,
+        model: String,
+        onProgress: (String) -> Unit = {}
+    ): Pair<ByteArray, String> = withContext(Dispatchers.IO) {
+        requireKey(settings)
+        if (text.length > 600) throw ApiException("配音文本最多 600 字（当前 ${text.length} 字），请拆分")
+        onProgress("正在合成语音…")
+        val body = JSONObject()
+            .put("model", model)
+            .put(
+                "input", JSONObject()
+                    .put("text", text)
+                    .put("voice", normalizeVoice(voice))
+                    .put("format", "mp3")
+                    .put("sample_rate", 22050)
+            )
+        val resp = postJson(
+            settings,
+            "${apiRoot(settings.baseUrl)}/services/audio/tts/SpeechSynthesizer",
+            body,
+            180_000
+        )
+        val audio = resp.optJSONObject("output")?.optJSONObject("audio")
+        val url = audio?.optString("url").orEmpty()
+        if (url.isEmpty()) throw ApiException(errorText(resp, "未返回音频"))
+        onProgress("正在下载音频…")
+        download(url, 180_000) to "mp3"
+    }
+
+    // ---------------- STT ----------------
+
+    /**
+     * Qwen-Audio-ASR：本地音频转 Data URI 直传，无需公网 URL。
+     * 限制 10MB / 5 分钟；format 传真实容器格式（wav/mp3 等）。
+     */
+    suspend fun transcribe(
+        settings: AppSettings,
+        audioBytes: ByteArray,
+        mime: String,
+        format: String,
+        model: String,
+        onProgress: (String) -> Unit = {}
+    ): String = withContext(Dispatchers.IO) {
+        requireKey(settings)
+        if (audioBytes.size > 7 * 1024 * 1024) {
+            throw ApiException("音频过大（>7MB），请压缩或截短后再试")
+        }
+        onProgress("正在上传本地音频…")
+        val b64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
+        val safeMime = normalizeAudioMime(mime)
+        val dataUri = "data:$safeMime;base64,$b64"
+        val content = JSONObject()
+            .put("type", "input_audio")
+            .put("input_audio", JSONObject().put("data", dataUri))
+        val message = JSONObject()
+            .put("role", "user")
+            .put("content", JSONArray().put(content))
+        val body = JSONObject()
+            .put("model", model)
+            .put("input", JSONObject().put("messages", JSONArray().put(message)))
+            .put(
+                "parameters", JSONObject()
+                    .put("format", normalizeAudioFormat(format, mime))
+            )
+        onProgress("正在识别…")
+        val resp = postJson(
+            settings,
+            "${apiRoot(settings.baseUrl)}/services/aigc/multimodal-generation/generation",
+            body,
+            180_000
+        )
+        val output = resp.optJSONObject("output")
+        val text = output?.optString("text").orEmpty()
+            .ifBlank { output?.optJSONObject("sentence")?.optString("text").orEmpty() }
+        if (text.isBlank()) throw ApiException(errorText(resp, "识别结果为空"))
+        text.trim()
+    }
+
+    // ---------------- LLM ----------------
+
+    suspend fun chat(
+        settings: AppSettings,
+        model: String,
+        messages: JSONArray,
+        tools: JSONArray?,
+        thinking: Boolean
+    ): JSONObject = withContext(Dispatchers.IO) {
+        requireKey(settings)
+        val body = JSONObject()
+            .put("model", model)
+            .put("messages", messages)
+            .put("stream", false)
+            .put("enable_thinking", thinking)
+        if (tools != null && tools.length() > 0) {
+            body.put("tools", tools)
+            body.put("tool_choice", "auto")
+        }
+        postJson(settings, "${compatBase(settings.baseUrl)}/chat/completions", body, 180_000)
+    }
+
+    // ---------------- 工具 ----------------
+
+    /** 画布图转首帧 data URI：长边 1280，短边不低于 272。 */
+    fun firstFrameDataUri(src: Bitmap): String {
+        val w = src.width
+        val h = src.height
+        val scale = 1280f / maxOf(w, h)
+        var tw = maxOf(1, Math.round(w * scale))
+        var th = maxOf(1, Math.round(h * scale))
+        if (minOf(tw, th) < 272) {
+            val up = 272f / minOf(tw, th)
+            tw = Math.round(tw * up)
+            th = Math.round(th * up)
+        }
+        val scaled = Bitmap.createScaledBitmap(src, tw, th, true)
+        val bos = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 88, bos)
+        if (scaled !== src) scaled.recycle()
+        return "data:image/jpeg;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+    }
+
+    suspend fun download(url: String, timeoutMs: Int = 120_000): ByteArray =
+        withContext(Dispatchers.IO) { downloadRaw(url, timeoutMs) }
+
+    private fun downloadRaw(url: String, timeoutMs: Int): ByteArray {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", "Yingge/0.1")
+        }
+        try {
+            val code = conn.responseCode
+            val input = if (code >= 400) conn.errorStream else conn.inputStream
+            val bytes = input?.use { it.readBytes() } ?: ByteArray(0)
+            if (code != HttpURLConnection.HTTP_OK) {
+                throw ApiException("下载失败 HTTP $code")
+            }
+            return bytes
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun requireKey(settings: AppSettings) {
+        if (settings.apiKey.isBlank()) {
+            throw ApiException("未配置 API Key：请在「设置」中填写，或构建前配置 .env")
+        }
+    }
+
+    private fun open(settings: AppSettings, url: String, method: String, readTimeout: Int): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15_000
+            this.readTimeout = readTimeout
+            setRequestProperty("Authorization", "Bearer ${settings.apiKey}")
+            setRequestProperty("User-Agent", "Yingge/0.1")
+        }
+
+    private fun postJson(
+        settings: AppSettings,
+        url: String,
+        body: JSONObject,
+        readTimeout: Int,
+        async: Boolean = false
+    ): JSONObject = request(settings, "POST", url, body, readTimeout, async)
+
+    private fun request(
+        settings: AppSettings,
+        method: String,
+        url: String,
+        body: JSONObject?,
+        readTimeout: Int,
+        async: Boolean = false
+    ): JSONObject {
+        val conn = open(settings, url, method, readTimeout)
+        try {
+            if (async) conn.setRequestProperty("X-DashScope-Async", "enable")
+            if (body != null) {
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.doOutput = true
+                conn.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            val text = (if (code >= 400) conn.errorStream else conn.inputStream)
+                ?.use { it.readBytes().toString(StandardCharsets.UTF_8) }
+                .orEmpty()
+            val resp = runCatching { JSONObject(text) }.getOrNull()
+            if (code != HttpURLConnection.HTTP_OK) {
+                throw ApiException(errorText(resp, text, "HTTP $code"))
+            }
+            return resp ?: throw ApiException("响应解析失败")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun errorText(resp: JSONObject?, fallback: String): String =
+        errorText(resp, null, fallback)
+
+    private fun normalizeAudioMime(mime: String): String {
+        val m = mime.lowercase()
+        return when {
+            m.contains("wav") -> "audio/wav"
+            m.contains("mpeg") || m.contains("mp3") -> "audio/mpeg"
+            m.contains("mp4") || m.contains("m4a") -> "audio/mp4"
+            m.contains("ogg") -> "audio/ogg"
+            m.contains("flac") -> "audio/flac"
+            m.contains("amr") -> "audio/amr"
+            m.contains("aac") -> "audio/aac"
+            else -> "audio/mpeg"
+        }
+    }
+
+    private fun normalizeAudioFormat(format: String, mime: String): String {
+        val f = format.lowercase().removePrefix(".")
+        if (f in setOf("wav", "mp3", "opus", "pcm", "aac", "amr", "m4a", "ogg", "flac")) return f
+        return when {
+            mime.contains("wav") -> "wav"
+            mime.contains("mpeg") || mime.contains("mp3") -> "mp3"
+            mime.contains("m4a") || mime.contains("mp4") -> "m4a"
+            mime.contains("ogg") -> "ogg"
+            mime.contains("flac") -> "flac"
+            mime.contains("amr") -> "amr"
+            mime.contains("aac") -> "aac"
+            else -> "mp3"
+        }
+    }
+
+    /** 兼容旧节点的英文音色名；自定义复刻音色 ID 原样透传。 */
+    private fun normalizeVoice(voice: String): String = when (voice) {
+        "", "Cherry", "Serena", "Chelsie", "Jada", "Sunny" -> "longanlingxin"
+        "Ethan", "Dylan" -> "longanlufeng"
+        else -> voice
+    }
+
+    private fun errorText(resp: JSONObject?, raw: String?, fallback: String): String {
+        if (resp != null) {
+            val code = resp.optString("code")
+            val message = resp.optString("message")
+            if (code.isNotEmpty() || message.isNotEmpty()) return "$code $message".trim()
+        }
+        if (!raw.isNullOrBlank() && raw.length < 300) return raw
+        return fallback
+    }
+}
