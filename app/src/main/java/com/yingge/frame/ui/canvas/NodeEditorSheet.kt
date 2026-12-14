@@ -1,0 +1,367 @@
+package com.yingge.frame.ui.canvas
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.yingge.frame.FrameApp
+import com.yingge.frame.data.CanvasNode
+import com.yingge.frame.data.NodeStatus
+import com.yingge.frame.data.NodeType
+import com.yingge.frame.ui.components.AudioPlayerBar
+import com.yingge.frame.ui.components.GhostButton
+import com.yingge.frame.ui.components.ImagePreview
+import com.yingge.frame.ui.components.NeonButton
+import com.yingge.frame.ui.components.SelectChip
+import com.yingge.frame.ui.components.StatusPill
+import com.yingge.frame.ui.components.TypePill
+import com.yingge.frame.ui.components.VideoPreview
+import com.yingge.frame.ui.components.YinggeTextField
+import com.yingge.frame.ui.theme.Pink
+import com.yingge.frame.ui.theme.Red
+import com.yingge.frame.ui.theme.Surface1
+import com.yingge.frame.ui.theme.TextPrimary
+import com.yingge.frame.ui.theme.TextSecondary
+import com.yingge.frame.ui.theme.TextTertiary
+import com.yingge.frame.ui.theme.Violet
+import java.io.File
+
+val IMAGE_MODELS = listOf(
+    "wan2.7-image" to "Wan 2.7",
+    "wan2.7-image-pro" to "Wan 2.7 Pro",
+    "qwen-image-3.0-pro" to "Qwen Image"
+)
+val VIDEO_MODELS = listOf(
+    "wan3.0-video" to "Wan 3.0",
+    "happywan" to "HappyWan 长视频"
+)
+val IMAGE_SIZES = listOf("1024*1024", "1280*720", "720*1280")
+val RESOLUTIONS = listOf("480P", "720P", "1080P")
+val TTS_VOICES = listOf(
+    "longanlingxin" to "灵心 · 女声",
+    "longanlufeng" to "鲁风 · 男声"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NodeEditorSheet(
+    node: CanvasNode,
+    projectId: String,
+    onDismiss: () -> Unit,
+    onSave: (CanvasNode) -> Unit,
+    onRun: () -> Unit,
+    onStop: () -> Unit,
+    onDelete: () -> Unit,
+    onPickAudio: () -> Unit
+) {
+    val app = LocalContext.current.applicationContext as FrameApp
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var title by remember(node.id) { mutableStateOf(node.title) }
+    var prompt by remember(node.id) { mutableStateOf(if (node.type == NodeType.TEXT) node.prompt.ifBlank { node.text } else node.prompt) }
+    var model by remember(node.id) { mutableStateOf(node.model) }
+    var size by remember(node.id) { mutableStateOf(node.size) }
+    var resolution by remember(node.id) { mutableStateOf(node.resolution) }
+    var duration by remember(node.id) { mutableStateOf(node.duration) }
+    var voice by remember(node.id) { mutableStateOf(node.voice) }
+
+    val mediaFile = app.repo.mediaFile(projectId, node.mediaName)
+    val running = node.status == NodeStatus.RUNNING
+
+    fun build(): CanvasNode = node.copy(
+        title = title.trim(),
+        prompt = prompt.trim(),
+        model = model.trim(),
+        size = size,
+        resolution = resolution,
+        duration = duration,
+        voice = voice
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Surface1,
+        dragHandle = { Text("　", Modifier.padding(6.dp)) }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TypePill(node.type)
+                Spacer(Modifier.weight(1f))
+                StatusPill(node.status, node.statusText)
+                TextButton(onClick = onDelete) {
+                    Icon(Icons.Outlined.Delete, null, tint = Pink, modifier = Modifier.height(18.dp))
+                    Text("删除", color = Pink, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            YinggeTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = "标题",
+                placeholder = "给这个节点起个名字",
+                singleLine = true
+            )
+            Spacer(Modifier.height(12.dp))
+
+            when (node.type) {
+                NodeType.TEXT -> {
+                    YinggeTextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        label = "文本内容",
+                        placeholder = "写故事、分镜、台词或提示词…",
+                        minLines = 6,
+                        maxLines = 14
+                    )
+                }
+
+                NodeType.IMAGE_GEN, NodeType.VIDEO_GEN -> {
+                    YinggeTextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        label = if (node.type == NodeType.IMAGE_GEN) "画面描述" else "视频描述 / 运镜",
+                        placeholder = "主体、环境、光线、景别、质感…",
+                        minLines = 4,
+                        maxLines = 10
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    val models = if (node.type == NodeType.IMAGE_GEN) IMAGE_MODELS else VIDEO_MODELS
+                    Text("模型", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        models.forEach { (id, label) ->
+                            val selected = model.ifBlank { if (node.type == NodeType.IMAGE_GEN) "wan2.7-image" else "wan3.0-video" } == id
+                            SelectChip(label, selected, Modifier.weight(1f)) {
+                                model = id
+                                if (node.type == NodeType.VIDEO_GEN && id == "happywan") {
+                                    if (duration < 5) duration = 10
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    if (node.type == NodeType.IMAGE_GEN) {
+                        Text("画幅", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            IMAGE_SIZES.forEach { s ->
+                                SelectChip(
+                                    when (s) { "1024*1024" -> "1:1"; "1280*720" -> "16:9"; else -> "9:16" },
+                                    size == s
+                                ) { size = s }
+                            }
+                        }
+                    } else {
+                        Text("分辨率", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RESOLUTIONS.forEach { r ->
+                                SelectChip(r, resolution == r) { resolution = r }
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text("时长（秒）", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        Spacer(Modifier.height(8.dp))
+                        val durations = if (model == "happywan") listOf(5, 10, 20, 30) else listOf(3, 5, 10)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            durations.forEach { d ->
+                                SelectChip("${d}s", duration == d) { duration = d }
+                            }
+                        }
+                    }
+                }
+
+                NodeType.TTS -> {
+                    YinggeTextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        label = "配音文本（≤600 字）",
+                        placeholder = "连接一个文本节点，或直接输入…",
+                        minLines = 4,
+                        maxLines = 10
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text("音色", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TTS_VOICES.forEach { (id, label) ->
+                            SelectChip(label, voice == id, Modifier.weight(1f)) { voice = id }
+                        }
+                    }
+                }
+
+                NodeType.STT -> {
+                    Text("输入音频", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = onPickAudio) {
+                        Icon(Icons.Outlined.Upload, null, tint = Violet, modifier = Modifier.height(16.dp))
+                        Spacer(Modifier.padding(3.dp))
+                        Text(
+                            mediaFile?.name ?: "选择本地音频（或连接音频节点）",
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "音频只在本机保存，识别时以加密传输发往云端模型，最大 5 分钟。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary
+                    )
+                    if (node.text.isNotBlank()) {
+                        Spacer(Modifier.height(14.dp))
+                        Text("识别结果", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        Spacer(Modifier.height(6.dp))
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(node.text, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+                        }
+                    }
+                }
+
+                NodeType.IMAGE, NodeType.VIDEO, NodeType.AUDIO -> {
+                    Text("素材", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Spacer(Modifier.height(8.dp))
+                    if (mediaFile == null) {
+                        Text("尚未导入素材，可在画布菜单里导入。", color = TextTertiary, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
+            if (node.error != null) {
+                Spacer(Modifier.height(12.dp))
+                Text(node.error, style = MaterialTheme.typography.bodySmall, color = Red)
+            }
+
+            if (mediaFile != null && mediaFile.exists()) {
+                Spacer(Modifier.height(16.dp))
+                Text("输出", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Spacer(Modifier.height(8.dp))
+                when {
+                    node.type == NodeType.VIDEO || node.type == NodeType.VIDEO_GEN -> {
+                        VideoPreview(file = mediaFile, modifier = Modifier.fillMaxWidth().height(210.dp))
+                    }
+                    node.type == NodeType.AUDIO || node.type == NodeType.TTS -> {
+                        AudioPlayerBar(file = mediaFile, modifier = Modifier.fillMaxWidth())
+                        if (node.type == NodeType.TTS && node.text.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                node.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    else -> {
+                        ImagePreview(
+                            file = mediaFile,
+                            modifier = Modifier.fillMaxWidth().height(200.dp)
+                        )
+                    }
+                }
+            }
+
+            if (node.status == NodeStatus.RUNNING && node.statusText.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(node.statusText, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            }
+
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GhostButton("保存", modifier = Modifier.weight(0.8f)) { onSave(build()) }
+                if (node.type.isGenerator) {
+                    if (running) {
+                        GhostButton("停止", modifier = Modifier.weight(1.2f)) { onStop() }
+                    } else {
+                        NeonButton(
+                            when (node.type) {
+                                NodeType.IMAGE_GEN -> "生成图片"
+                                NodeType.VIDEO_GEN -> "生成视频"
+                                NodeType.TTS -> "合成语音"
+                                else -> "开始转写"
+                            },
+                            icon = Icons.Outlined.PlayArrow,
+                            modifier = Modifier.weight(1.2f),
+                            enabled = true
+                        ) {
+                            onSave(build())
+                            onRun()
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "生成任务在后台执行，产物自动保存到本机；离开此页不会中断。",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextTertiary
+            )
+        }
+    }
+}
+
+fun defaultTitleFor(type: NodeType): String = when (type) {
+    NodeType.TEXT -> "文本"
+    NodeType.IMAGE -> "图片素材"
+    NodeType.VIDEO -> "视频素材"
+    NodeType.AUDIO -> "音频素材"
+    NodeType.IMAGE_GEN -> "AI 画面"
+    NodeType.VIDEO_GEN -> "AI 视频"
+    NodeType.TTS -> "AI 配音"
+    NodeType.STT -> "语音转写"
+}
+
+fun mediaExt(uriType: String?, fallback: String): String = when {
+    uriType == null -> fallback
+    uriType.contains("jpeg") -> "jpg"
+    uriType.contains("png") -> "png"
+    uriType.contains("webp") -> "webp"
+    uriType.contains("mp4") -> "mp4"
+    uriType.contains("quicktime") -> "mov"
+    uriType.contains("mpeg") -> "mp3"
+    uriType.contains("wav") -> "wav"
+    uriType.contains("m4a") -> "m4a"
+    uriType.contains("aac") -> "aac"
+    else -> uriType.substringAfterLast('/')
+}
