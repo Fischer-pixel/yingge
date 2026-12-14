@@ -1,5 +1,9 @@
 package com.yingge.frame.ui.agent
 
+import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,11 +11,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,18 +31,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,21 +64,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.yingge.frame.FrameApp
+import com.yingge.frame.data.AGENT_MODELS
+import com.yingge.frame.data.ChatAttachment
 import com.yingge.frame.data.ChatMessage
+import com.yingge.frame.data.Conversation
+import com.yingge.frame.data.THINKING_LEVELS
+import com.yingge.frame.data.thinkingLabel
 import com.yingge.frame.ui.components.EmptyHint
 import com.yingge.frame.ui.components.GlassCard
+import com.yingge.frame.ui.components.MarkdownText
 import com.yingge.frame.ui.components.NeonButton
 import com.yingge.frame.ui.components.SelectChip
 import com.yingge.frame.ui.components.YinggeTextField
 import com.yingge.frame.ui.theme.Cyan
 import com.yingge.frame.ui.theme.GradPrimary
-import com.yingge.frame.ui.theme.Green
 import com.yingge.frame.ui.theme.Ink
 import com.yingge.frame.ui.theme.Pink
 import com.yingge.frame.ui.theme.Red
@@ -75,27 +98,42 @@ import com.yingge.frame.ui.theme.TextSecondary
 import com.yingge.frame.ui.theme.TextTertiary
 import com.yingge.frame.ui.theme.Violet
 import com.yingge.frame.ui.theme.VioletDeep
+import java.io.File
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
     val app = LocalContext.current.applicationContext as FrameApp
     val project by app.repo.current.collectAsStateWithLifecycle()
     val skills by app.skills.skills.collectAsStateWithLifecycle()
+    val settings by app.settings.settings.collectAsStateWithLifecycle()
     val vm: AgentViewModel = viewModel()
     val running by vm.running.collectAsStateWithLifecycle()
     val skillId by vm.skillId.collectAsStateWithLifecycle()
+    val pending by vm.attachments.collectAsStateWithLifecycle()
+    val error by vm.error.collectAsStateWithLifecycle()
     var input by rememberSaveable { mutableStateOf("") }
-    var showClear by remember { mutableStateOf(false) }
+    var showDelete by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val messages = project?.messages ?: emptyList()
+    val conversations = project?.conversations?.sortedByDescending { it.updatedAt } ?: emptyList()
     val installed = skills.filter { it.installed }
     val selectedSkill = installed.firstOrNull { it.id == skillId }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) vm.attachImage(uri) }
+
+    LaunchedEffect(messages.size, running, error) {
+        val total = messages.size + (if (running) 1 else 0) + (if (error != null) 1 else 0)
+        if (total > 0) listState.animateScrollToItem(total - 1)
     }
     LaunchedEffect(skills) {
         if (skillId != null && skills.none { it.id == skillId && it.installed }) vm.selectSkill(null)
+    }
+    LaunchedEffect(project?.id) {
+        input = ""
     }
 
     Column(
@@ -104,76 +142,36 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
             .statusBarsPadding()
             .imePadding()
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Brush.linearGradient(listOf(Violet, Cyan))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Outlined.AutoAwesome, null, tint = Ink, modifier = Modifier.size(17.dp))
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Agent", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
-                Text(
-                    project?.name ?: "未打开作品",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextTertiary
-                )
-            }
-            if (messages.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable { showClear = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.Delete, "清空对话", tint = TextTertiary, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
+        AgentHeader(
+            projectName = project?.name ?: "未打开作品",
+            hasConversation = project?.activeConversation != null,
+            conversationCount = conversations.size,
+            onHistory = { showHistory = true },
+            onNew = { vm.newConversation() },
+            onDelete = { showDelete = true }
+        )
 
-        Row(
-            Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SelectChip("通用", skillId == null) { vm.selectSkill(null) }
-            installed.forEach { skill ->
-                SelectChip("${skill.emoji} ${skill.name}", skillId == skill.id) { vm.selectSkill(skill.id) }
-            }
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(1.dp, Stroke, RoundedCornerShape(10.dp))
-                    .clickable(onClick = onOpenSkills)
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Extension, null, tint = TextTertiary, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("技能库", style = MaterialTheme.typography.labelMedium, color = TextTertiary)
-                }
-            }
-        }
+        SkillRow(
+            installed = installed,
+            skillId = skillId,
+            onSelect = vm::selectSkill,
+            onOpenSkills = onOpenSkills
+        )
+
+        ModelRow(
+            model = settings.llmModel,
+            thinking = settings.thinkingLevel,
+            forceThinking = AGENT_MODELS.firstOrNull { it.id == settings.llmModel }?.forceThinking == true,
+            onModel = vm::setModel,
+            onThinking = vm::setThinking
+        )
 
         if (selectedSkill != null) {
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .padding(top = 10.dp),
+                    .padding(top = 8.dp),
                 corner = 14.dp
             ) {
                 Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -182,7 +180,9 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                     Text(
                         selectedSkill.description,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
+                        color = TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -205,19 +205,28 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp
-                ),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (messages.isEmpty()) {
-                    item { AgentWelcome(onPick = { text ->
-                        input = text
-                        vm.send(text)
-                    }) }
+                if (messages.isEmpty() && !running && error == null) {
+                    item {
+                        AgentWelcome(
+                            hasHistory = conversations.isNotEmpty(),
+                            onPick = { text ->
+                                input = text
+                                vm.send(text)
+                            },
+                            onHistory = { showHistory = true }
+                        )
+                    }
                 }
                 items(messages, key = { it.id }) { msg ->
-                    MessageBubble(msg)
+                    MessageBubble(msg, project?.id.orEmpty())
+                }
+                if (error != null) {
+                    item {
+                        ErrorBubble(error!!, onDismiss = vm::dismissError)
+                    }
                 }
                 if (running) {
                     item {
@@ -231,7 +240,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    "正在思考、调用工具…",
+                                    "正在思考、调用工具…（最多 24 轮）",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextTertiary
                                 )
@@ -241,6 +250,14 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                 }
             }
 
+            if (pending.isNotEmpty()) {
+                AttachmentStrip(
+                    projectId = project?.id.orEmpty(),
+                    attachments = pending,
+                    onRemove = vm::removeAttachment
+                )
+            }
+
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -248,6 +265,25 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                     .padding(top = 4.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
+                Box(
+                    Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(Surface2)
+                        .clickable {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.AddPhotoAlternate, "上传图片",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
                 YinggeTextField(
                     value = input,
                     onValueChange = { input = it },
@@ -269,15 +305,16 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                         Icon(Icons.Outlined.Stop, "停止", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 } else {
+                    val canSend = input.isNotBlank() || pending.isNotEmpty()
                     Box(
                         Modifier
                             .size(46.dp)
                             .clip(CircleShape)
                             .background(
-                                if (input.isNotBlank()) Brush.linearGradient(GradPrimary)
+                                if (canSend) Brush.linearGradient(GradPrimary)
                                 else Brush.linearGradient(listOf(Surface2, Surface2))
                             )
-                            .clickable(enabled = input.isNotBlank()) {
+                            .clickable(enabled = canSend) {
                                 val text = input
                                 input = ""
                                 vm.send(text)
@@ -286,7 +323,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                     ) {
                         Icon(
                             Icons.Outlined.Send, "发送",
-                            tint = if (input.isNotBlank()) Ink else TextTertiary,
+                            tint = if (canSend) Ink else TextTertiary,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -295,31 +332,264 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
         }
     }
 
-    if (showClear) {
+    if (showDelete) {
         AlertDialog(
-            onDismissRequest = { showClear = false },
+            onDismissRequest = { showDelete = false },
             containerColor = Surface1,
-            title = { Text("清空对话？", color = TextPrimary) },
-            text = { Text("只清空聊天记录，画布节点会保留。", color = TextSecondary) },
+            title = { Text("删除当前对话？", color = TextPrimary) },
+            text = { Text("只删除聊天记录，画布节点会保留。", color = TextSecondary) },
             confirmButton = {
-                TextButton(onClick = { showClear = false; vm.clear() }) {
-                    Text("清空", color = Pink)
+                TextButton(onClick = { showDelete = false; vm.deleteCurrentConversation() }) {
+                    Text("删除", color = Pink)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClear = false }) { Text("取消", color = TextSecondary) }
+                TextButton(onClick = { showDelete = false }) { Text("取消", color = TextSecondary) }
             }
         )
+    }
+
+    if (showHistory && project != null) {
+        ModalBottomSheet(
+            onDismissRequest = { showHistory = false },
+            containerColor = Surface1,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            ConversationHistory(
+                conversations = conversations,
+                activeId = project?.activeConversationId,
+                onSelect = { id ->
+                    vm.selectConversation(id)
+                    showHistory = false
+                },
+                onDelete = vm::deleteConversation,
+                onNew = {
+                    vm.newConversation()
+                    showHistory = false
+                }
+            )
+        }
     }
 }
 
 @Composable
-private fun AgentWelcome(onPick: (String) -> Unit) {
+private fun AgentHeader(
+    projectName: String,
+    hasConversation: Boolean,
+    conversationCount: Int,
+    onHistory: () -> Unit,
+    onNew: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Brush.linearGradient(listOf(Violet, Cyan))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Outlined.AutoAwesome, null, tint = Ink, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Agent", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+            Text(projectName, style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+        }
+        HeaderIcon(Icons.Outlined.History, "历史对话", badge = conversationCount, onClick = onHistory)
+        HeaderIcon(Icons.Outlined.AddComment, "新对话", onClick = onNew)
+        if (hasConversation) {
+            HeaderIcon(Icons.Outlined.Delete, "删除当前对话", onClick = onDelete)
+        }
+    }
+}
+
+@Composable
+private fun HeaderIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    desc: String,
+    badge: Int = 0,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, desc, tint = TextTertiary, modifier = Modifier.size(18.dp))
+        if (badge > 0) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 3.dp)
+                    .size(13.dp)
+                    .background(Cyan, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    badge.coerceAtMost(9).toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Ink
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkillRow(
+    installed: List<com.yingge.frame.data.Skill>,
+    skillId: String?,
+    onSelect: (String?) -> Unit,
+    onOpenSkills: () -> Unit
+) {
+    Row(
+        Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        SelectChip("通用", skillId == null) { onSelect(null) }
+        installed.forEach { skill ->
+            SelectChip("${skill.emoji} ${skill.name}", skillId == skill.id) { onSelect(skill.id) }
+        }
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.dp, Stroke, RoundedCornerShape(10.dp))
+                .clickable(onClick = onOpenSkills)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Extension, null, tint = TextTertiary, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("技能库", style = MaterialTheme.typography.labelMedium, color = TextTertiary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelRow(
+    model: String,
+    thinking: String,
+    forceThinking: Boolean,
+    onModel: (String) -> Unit,
+    onThinking: (String) -> Unit
+) {
+    var modelMenu by remember { mutableStateOf(false) }
+    var thinkingMenu by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box {
+            SmallControl("模型 · ${model}", onClick = { modelMenu = true })
+            DropdownMenu(
+                expanded = modelMenu,
+                onDismissRequest = { modelMenu = false },
+                modifier = Modifier.heightIn(max = 420.dp)
+            ) {
+                AGENT_MODELS.forEach { info ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    info.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (info.id == model) Cyan else TextPrimary
+                                )
+                                Text(
+                                    info.note,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextTertiary
+                                )
+                            }
+                        },
+                        onClick = {
+                            onModel(info.id)
+                            modelMenu = false
+                        }
+                    )
+                }
+            }
+        }
+        Box {
+            SmallControl(
+                "思考 · ${thinkingLabel(thinking)}" + if (forceThinking && thinking == "off") "（模型强制）" else "",
+                onClick = { thinkingMenu = true }
+            )
+            DropdownMenu(expanded = thinkingMenu, onDismissRequest = { thinkingMenu = false }) {
+                THINKING_LEVELS.forEach { (level, label) ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (level == thinking) Cyan else TextPrimary
+                                )
+                                Text(
+                                    when (level) {
+                                        "off" -> "不请求推理，速度最快"
+                                        "low" -> "轻量推理"
+                                        "medium" -> "默认强度"
+                                        "high" -> "复杂编排 / 长剧本"
+                                        else -> "最大推理预算"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextTertiary
+                                )
+                            }
+                        },
+                        onClick = {
+                            onThinking(level)
+                            thinkingMenu = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallControl(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(Surface2.copy(alpha = 0.7f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        Text(text, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+    }
+}
+
+@Composable
+private fun AgentWelcome(
+    hasHistory: Boolean,
+    onPick: (String) -> Unit,
+    onHistory: () -> Unit
+) {
     val prompts = listOf(
         "把画布上的文字拆成 3 个镜头，并连成生图 → 生视频",
         "写一个雨夜天台的悬疑短剧，先给我分镜",
         "帮我写一条 30 秒口播，再合成配音",
-        "给女主做一套角色三视图"
+        "用 HappyWan 扩一条 30 秒多镜头短片，带音色参考"
     )
     GlassCard(corner = 20.dp) {
         Column(Modifier.padding(18.dp)) {
@@ -329,7 +599,7 @@ private fun AgentWelcome(onPick: (String) -> Unit) {
                 Column {
                     Text("影格 Agent", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     Text(
-                        "会拆剧本、建节点、连线、调用模型",
+                        "会拆剧本、建节点、看图、写提示词",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary
                     )
@@ -337,7 +607,7 @@ private fun AgentWelcome(onPick: (String) -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "直接描述你想拍什么，我会在画布上把镜头拆出来，并调用生图、生视频、配音工具。",
+                "直接描述你想拍什么。每条对话单独记忆，发送成功后才会出现在历史里。",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -360,22 +630,123 @@ private fun AgentWelcome(onPick: (String) -> Unit) {
                     }
                 }
             }
+            if (hasHistory) {
+                TextButton(onClick = onHistory) {
+                    Icon(Icons.Outlined.History, null, tint = Violet, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("查看历史对话", color = Violet)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun MessageBubble(message: ChatMessage) {
+private fun ErrorBubble(message: String, onDismiss: () -> Unit) {
+    Row(Modifier.fillMaxWidth()) {
+        AssistantAvatar()
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier
+                .fillMaxWidth(0.9f)
+                .clip(RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp))
+                .background(Red.copy(alpha = 0.10f))
+                .border(1.dp, Red.copy(alpha = 0.35f), RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Column {
+                MarkdownText(message, color = TextPrimary)
+                TextButton(onClick = onDismiss) {
+                    Text("知道了", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentStrip(
+    projectId: String,
+    attachments: List<ChatAttachment>,
+    onRemove: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val app = context.applicationContext as FrameApp
+    Row(
+        Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        attachments.forEach { att ->
+            val file = app.repo.mediaFile(projectId, att.mediaName)
+            Box {
+                AsyncImage(
+                    model = file,
+                    contentDescription = "待发送图片",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Surface2)
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                        .size(18.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                        .clickable { onRemove(att.mediaName) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Close, "移除", tint = Color.White, modifier = Modifier.size(12.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageBubble(message: ChatMessage, projectId: String) {
+    val context = LocalContext.current
+    val app = context.applicationContext as FrameApp
     when (message.role) {
         "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Box(
-                Modifier
-                    .fillMaxWidth(0.82f)
-                    .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
-                    .background(Brush.linearGradient(listOf(VioletDeep, Color(0xFF4C2BB8))))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            Column(
+                Modifier.fillMaxWidth(0.84f),
+                horizontalAlignment = Alignment.End
             ) {
-                Text(message.content, style = MaterialTheme.typography.bodyLarge, color = Color.White)
+                if (message.attachments.isNotEmpty()) {
+                    Row(
+                        Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        message.attachments.forEach { att ->
+                            AsyncImage(
+                                model = app.repo.mediaFile(projectId, att.mediaName),
+                                contentDescription = "图片",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(92.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Surface2)
+                            )
+                        }
+                    }
+                }
+                if (message.content.isNotBlank()) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                            .background(Brush.linearGradient(listOf(VioletDeep, Color(0xFF4C2BB8))))
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(message.content, style = MaterialTheme.typography.bodyLarge, color = Color.White)
+                    }
+                }
             }
         }
 
@@ -412,13 +783,99 @@ private fun MessageBubble(message: ChatMessage) {
             Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
-                    .fillMaxWidth(0.86f)
+                    .fillMaxWidth(0.9f)
                     .clip(RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp))
                     .background(Surface1)
                     .border(1.dp, Stroke.copy(alpha = 0.7f), RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Text(message.content, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                MarkdownText(message.content, color = TextPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationHistory(
+    conversations: List<Conversation>,
+    activeId: String?,
+    onSelect: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onNew: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 24.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("历史对话", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onNew) {
+                Icon(Icons.Outlined.Add, null, tint = Cyan, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("新对话", color = Cyan)
+            }
+        }
+        Text(
+            "每条对话独立记忆；发送失败的新对话不会出现在这里。",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextTertiary
+        )
+        Spacer(Modifier.height(10.dp))
+        if (conversations.isEmpty()) {
+            Text("还没有历史对话", color = TextTertiary, style = MaterialTheme.typography.bodySmall)
+        } else {
+            LazyColumn(
+                Modifier.heightIn(max = 480.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(conversations, key = { it.id }) { c ->
+                    val active = c.id == activeId
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) Cyan.copy(alpha = 0.10f) else Surface2.copy(alpha = 0.5f))
+                            .clickable { onSelect(c.id) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                c.title.ifBlank { "未命名对话" },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (active) Cyan else TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${c.messages.count { it.role == "user" }} 轮 · " +
+                                    DateUtils.getRelativeTimeSpanString(
+                                        c.updatedAt,
+                                        System.currentTimeMillis(),
+                                        DateUtils.MINUTE_IN_MILLIS
+                                    ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextTertiary
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable { onDelete(c.id) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Outlined.Delete, "删除对话",
+                                tint = TextTertiary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

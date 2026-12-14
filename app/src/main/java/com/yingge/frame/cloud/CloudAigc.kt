@@ -92,35 +92,46 @@ object CloudAigc {
 
     // ---------------- 视频 ----------------
 
+    data class VideoMedia(val type: String, val url: String)
+
     suspend fun startVideo(
         settings: AppSettings,
         model: String,
         prompt: String,
         resolution: String,
         durationSec: Int,
-        firstFrameDataUri: String?,
+        media: List<VideoMedia> = emptyList(),
         onProgress: (String) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         requireKey(settings)
         val input = JSONObject().put("prompt", prompt)
-        if (firstFrameDataUri != null) {
+        if (media.isNotEmpty()) {
             input.put(
                 "media",
-                JSONArray().put(
-                    JSONObject().put("type", "first_frame").put("url", firstFrameDataUri)
-                )
+                JSONArray().also { arr ->
+                    media.forEach { m ->
+                        arr.put(JSONObject().put("type", m.type).put("url", m.url))
+                    }
+                }
             )
+        }
+        val params = JSONObject()
+            .put("resolution", resolution)
+            .put("ratio", "adaptive")
+            .put("duration", durationSec)
+            .put("watermark", false)
+            .put("prompt_extend", true)
+            .put("audio", true)
+        if (model.startsWith("happywan")) {
+            val hasReference = media.any {
+                it.type == "reference_image" || it.type == "reference_video" || it.type == "reference_audio"
+            }
+            params.put("reference_task_type", if (hasReference) "reference" else "auto")
         }
         val body = JSONObject()
             .put("model", model)
             .put("input", input)
-            .put(
-                "parameters", JSONObject()
-                    .put("resolution", resolution)
-                    .put("duration", durationSec)
-                    .put("watermark", false)
-                    .put("prompt_extend", true)
-            )
+            .put("parameters", params)
         onProgress("正在提交视频任务…")
         val resp = postJson(
             settings,
@@ -269,19 +280,39 @@ object CloudAigc {
         model: String,
         messages: JSONArray,
         tools: JSONArray?,
-        thinking: Boolean
+        thinkingLevel: String
     ): JSONObject = withContext(Dispatchers.IO) {
         requireKey(settings)
+        val level = thinkingLevel.lowercase()
         val body = JSONObject()
             .put("model", model)
             .put("messages", messages)
             .put("stream", false)
-            .put("enable_thinking", thinking)
         if (tools != null && tools.length() > 0) {
             body.put("tools", tools)
             body.put("tool_choice", "auto")
         }
-        postJson(settings, "${compatBase(settings.baseUrl)}/chat/completions", body, 180_000)
+        if (level == "off") {
+            // GLM 部分型号强制思考，显式关闭会被拒；先不带参数，失败后再试 false
+            if (!model.startsWith("glm-")) body.put("enable_thinking", false)
+        } else {
+            body.put("reasoning_effort", level)
+        }
+        try {
+            postJson(settings, "${compatBase(settings.baseUrl)}/chat/completions", body, 180_000)
+        } catch (e: ApiException) {
+            // 兼容不支持该参数的模型：去掉思考参数重试一次
+            val msg = e.message.orEmpty()
+            if (level == "off" && msg.contains("enable_thinking")) {
+                body.remove("enable_thinking")
+                postJson(settings, "${compatBase(settings.baseUrl)}/chat/completions", body, 180_000)
+            } else if (level != "off" && (msg.contains("reasoning_effort") || msg.contains("thinking"))) {
+                body.remove("reasoning_effort")
+                postJson(settings, "${compatBase(settings.baseUrl)}/chat/completions", body, 180_000)
+            } else {
+                throw e
+            }
+        }
     }
 
     // ---------------- 工具 ----------------
@@ -303,6 +334,28 @@ object CloudAigc {
         scaled.compress(Bitmap.CompressFormat.JPEG, 88, bos)
         if (scaled !== src) scaled.recycle()
         return "data:image/jpeg;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+    }
+
+    /** 聊天图片：长边限制 1568，保留更多细节。 */
+    fun chatImageDataUri(src: Bitmap): String {
+        val scale = 1568f / maxOf(src.width, src.height)
+        val dst = if (scale >= 1f) src else {
+            Bitmap.createScaledBitmap(
+                src,
+                maxOf(1, Math.round(src.width * scale)),
+                maxOf(1, Math.round(src.height * scale)),
+                true
+            )
+        }
+        val bos = ByteArrayOutputStream()
+        dst.compress(Bitmap.CompressFormat.JPEG, 86, bos)
+        if (dst !== src) dst.recycle()
+        return "data:image/jpeg;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
+    }
+
+    fun audioDataUri(bytes: ByteArray, mime: String): String {
+        val safe = normalizeAudioMime(mime)
+        return "data:$safe;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
     }
 
     suspend fun download(url: String, timeoutMs: Int = 120_000): ByteArray =

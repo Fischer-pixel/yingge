@@ -23,7 +23,8 @@ class SettingsStore(context: Context) {
             apiKey = prefs.getString("api_key", null) ?: defaultKey,
             baseUrl = prefs.getString("base_url", null) ?: defaultBase,
             llmModel = prefs.getString("llm_model", null) ?: BuildConfig.LLM_MODEL,
-            thinking = prefs.getBoolean("thinking", BuildConfig.LLM_THINKING_MODE == "enabled"),
+            thinkingLevel = prefs.getString("thinking_level", null)
+                ?: (if (BuildConfig.LLM_THINKING_MODE == "enabled") "medium" else "off"),
             imageModel = prefs.getString("image_model", null) ?: "wan2.7-image",
             videoModel = prefs.getString("video_model", null) ?: "wan3.0-video",
             ttsModel = prefs.getString("tts_model", null)
@@ -40,7 +41,7 @@ class SettingsStore(context: Context) {
             .putString("api_key", s.apiKey.trim())
             .putString("base_url", s.baseUrl.trim())
             .putString("llm_model", s.llmModel.trim())
-            .putBoolean("thinking", s.thinking)
+            .putString("thinking_level", s.thinkingLevel)
             .putString("image_model", s.imageModel.trim())
             .putString("video_model", s.videoModel.trim())
             .putString("tts_model", s.ttsModel.trim())

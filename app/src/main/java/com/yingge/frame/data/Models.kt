@@ -35,6 +35,7 @@ data class CanvasNode(
     val prompt: String = "",
     val text: String = "",
     val mediaName: String? = null,
+    val mediaUrl: String? = null,
     val status: NodeStatus = NodeStatus.IDLE,
     val statusText: String = "",
     val error: String? = null,
@@ -54,6 +55,7 @@ data class CanvasNode(
         .put("prompt", prompt)
         .put("text", text)
         .put("mediaName", mediaName ?: JSONObject.NULL)
+        .put("mediaUrl", mediaUrl ?: JSONObject.NULL)
         .put("status", status.name)
         .put("statusText", statusText)
         .put("error", error ?: JSONObject.NULL)
@@ -74,6 +76,7 @@ data class CanvasNode(
             prompt = o.optString("prompt"),
             text = o.optString("text"),
             mediaName = if (o.isNull("mediaName")) null else o.optString("mediaName").ifEmpty { null },
+            mediaUrl = if (o.isNull("mediaUrl")) null else o.optString("mediaUrl").ifEmpty { null },
             status = runCatching { NodeStatus.valueOf(o.optString("status")) }.getOrDefault(NodeStatus.IDLE),
             statusText = o.optString("statusText"),
             error = if (o.isNull("error")) null else o.optString("error"),
@@ -102,31 +105,99 @@ data class CanvasEdge(
     }
 }
 
+data class ChatAttachment(
+    val mediaName: String,
+    val mime: String = "image/jpeg",
+    val width: Int = 0,
+    val height: Int = 0
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("mediaName", mediaName)
+        .put("mime", mime)
+        .put("width", width)
+        .put("height", height)
+
+    companion object {
+        fun fromJson(o: JSONObject) = ChatAttachment(
+            mediaName = o.optString("mediaName"),
+            mime = o.optString("mime", "image/jpeg"),
+            width = o.optInt("width"),
+            height = o.optInt("height")
+        )
+    }
+}
+
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: String,               // user / assistant / tool
     val content: String,
     val time: Long = System.currentTimeMillis(),
     val toolName: String? = null,
-    val toolState: String? = null   // running / done / error
+    val toolState: String? = null,  // running / done / error
+    val attachments: List<ChatAttachment> = emptyList()
 ) {
-    fun toJson(): JSONObject = JSONObject()
-        .put("id", id)
-        .put("role", role)
-        .put("content", content)
-        .put("time", time)
-        .put("toolName", toolName ?: JSONObject.NULL)
-        .put("toolState", toolState ?: JSONObject.NULL)
+    fun toJson(): JSONObject {
+        val att = JSONArray().also { arr -> attachments.forEach { arr.put(it.toJson()) } }
+        return JSONObject()
+            .put("id", id)
+            .put("role", role)
+            .put("content", content)
+            .put("time", time)
+            .put("toolName", toolName ?: JSONObject.NULL)
+            .put("toolState", toolState ?: JSONObject.NULL)
+            .put("attachments", att)
+    }
 
     companion object {
-        fun fromJson(o: JSONObject) = ChatMessage(
-            id = o.optString("id", UUID.randomUUID().toString()),
-            role = o.optString("role", "assistant"),
-            content = o.optString("content"),
-            time = o.optLong("time", System.currentTimeMillis()),
-            toolName = if (o.isNull("toolName")) null else o.optString("toolName"),
-            toolState = if (o.isNull("toolState")) null else o.optString("toolState")
-        )
+        fun fromJson(o: JSONObject): ChatMessage {
+            val att = mutableListOf<ChatAttachment>()
+            o.optJSONArray("attachments")?.let { arr ->
+                for (i in 0 until arr.length()) att.add(ChatAttachment.fromJson(arr.getJSONObject(i)))
+            }
+            return ChatMessage(
+                id = o.optString("id", UUID.randomUUID().toString()),
+                role = o.optString("role", "assistant"),
+                content = o.optString("content"),
+                time = o.optLong("time", System.currentTimeMillis()),
+                toolName = if (o.isNull("toolName")) null else o.optString("toolName"),
+                toolState = if (o.isNull("toolState")) null else o.optString("toolState"),
+                attachments = att
+            )
+        }
+    }
+}
+
+data class Conversation(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "新对话",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val messages: List<ChatMessage> = emptyList()
+) {
+    fun toJson(): JSONObject {
+        val arr = JSONArray().also { a -> messages.forEach { a.put(it.toJson()) } }
+        return JSONObject()
+            .put("id", id)
+            .put("title", title)
+            .put("createdAt", createdAt)
+            .put("updatedAt", updatedAt)
+            .put("messages", arr)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): Conversation {
+            val messages = mutableListOf<ChatMessage>()
+            o.optJSONArray("messages")?.let { arr ->
+                for (i in 0 until arr.length()) messages.add(ChatMessage.fromJson(arr.getJSONObject(i)))
+            }
+            return Conversation(
+                id = o.optString("id", UUID.randomUUID().toString()),
+                title = o.optString("title", "对话"),
+                createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+                messages = messages
+            )
+        }
     }
 }
 
@@ -137,13 +208,21 @@ data class Project(
     val updatedAt: Long = System.currentTimeMillis(),
     val nodes: List<CanvasNode> = emptyList(),
     val edges: List<CanvasEdge> = emptyList(),
-    val messages: List<ChatMessage> = emptyList(),
+    val conversations: List<Conversation> = emptyList(),
+    val activeConversationId: String? = null,
     val coverName: String? = null
 ) {
+    /** 当前对话的消息；没有活动对话时为空。 */
+    val messages: List<ChatMessage>
+        get() = conversations.firstOrNull { it.id == activeConversationId }?.messages ?: emptyList()
+
+    val activeConversation: Conversation?
+        get() = conversations.firstOrNull { it.id == activeConversationId }
+
     fun toJson(): JSONObject {
         val n = JSONArray().also { arr -> nodes.forEach { arr.put(it.toJson()) } }
         val e = JSONArray().also { arr -> edges.forEach { arr.put(it.toJson()) } }
-        val m = JSONArray().also { arr -> messages.forEach { arr.put(it.toJson()) } }
+        val c = JSONArray().also { arr -> conversations.forEach { arr.put(it.toJson()) } }
         return JSONObject()
             .put("id", id)
             .put("name", name)
@@ -151,7 +230,8 @@ data class Project(
             .put("updatedAt", updatedAt)
             .put("nodes", n)
             .put("edges", e)
-            .put("messages", m)
+            .put("conversations", c)
+            .put("activeConversationId", activeConversationId ?: JSONObject.NULL)
             .put("coverName", coverName ?: JSONObject.NULL)
     }
 
@@ -165,10 +245,28 @@ data class Project(
             o.optJSONArray("edges")?.let { arr ->
                 for (i in 0 until arr.length()) edges.add(CanvasEdge.fromJson(arr.getJSONObject(i)))
             }
-            val messages = mutableListOf<ChatMessage>()
-            o.optJSONArray("messages")?.let { arr ->
-                for (i in 0 until arr.length()) messages.add(ChatMessage.fromJson(arr.getJSONObject(i)))
+            val conversations = mutableListOf<Conversation>()
+            o.optJSONArray("conversations")?.let { arr ->
+                for (i in 0 until arr.length()) conversations.add(Conversation.fromJson(arr.getJSONObject(i)))
             }
+            // 兼容旧版本：messages 平铺在项目里，迁移为一个对话
+            if (conversations.isEmpty()) {
+                val old = mutableListOf<ChatMessage>()
+                o.optJSONArray("messages")?.let { arr ->
+                    for (i in 0 until arr.length()) old.add(ChatMessage.fromJson(arr.getJSONObject(i)))
+                }
+                if (old.isNotEmpty()) {
+                    conversations.add(
+                        Conversation(
+                            title = old.firstOrNull { it.role == "user" }?.content
+                                ?.trim()?.take(18)?.ifBlank { null } ?: "旧对话",
+                            messages = old
+                        )
+                    )
+                }
+            }
+            val active = if (o.isNull("activeConversationId")) null
+            else o.optString("activeConversationId").ifEmpty { null }
             return Project(
                 id = o.optString("id", UUID.randomUUID().toString()),
                 name = o.optString("name", "未命名作品"),
@@ -176,7 +274,9 @@ data class Project(
                 updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
                 nodes = nodes,
                 edges = edges,
-                messages = messages,
+                conversations = conversations,
+                activeConversationId = active
+                    ?: conversations.maxByOrNull { it.updatedAt }?.id,
                 coverName = if (o.isNull("coverName")) null else o.optString("coverName").ifEmpty { null }
             )
         }
@@ -191,7 +291,9 @@ data class Skill(
     val systemPrompt: String,
     val allowedTools: List<String> = emptyList(),
     val builtin: Boolean = false,
-    val installed: Boolean = false
+    val installed: Boolean = false,
+    /** json / md */
+    val format: String = "json"
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -202,6 +304,7 @@ data class Skill(
         .put("allowedTools", JSONArray(allowedTools))
         .put("builtin", builtin)
         .put("installed", installed)
+        .put("format", format)
 
     companion object {
         fun fromJson(o: JSONObject): Skill {
@@ -217,7 +320,8 @@ data class Skill(
                 systemPrompt = o.optString("systemPrompt"),
                 allowedTools = tools,
                 builtin = o.optBoolean("builtin", false),
-                installed = o.optBoolean("installed", true)
+                installed = o.optBoolean("installed", true),
+                format = o.optString("format", "json")
             )
         }
     }
@@ -227,7 +331,8 @@ data class AppSettings(
     val apiKey: String,
     val baseUrl: String,
     val llmModel: String,
-    val thinking: Boolean,
+    /** off / low / medium / high / xhigh */
+    val thinkingLevel: String = "medium",
     val imageModel: String = "wan2.7-image",
     val videoModel: String = "wan3.0-video",
     val ttsModel: String = "qwen-audio-3.0-tts-plus",
@@ -235,3 +340,4 @@ data class AppSettings(
 ) {
     val configured: Boolean get() = apiKey.isNotBlank()
 }
+

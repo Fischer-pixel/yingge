@@ -28,8 +28,6 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,10 +45,12 @@ import androidx.compose.ui.unit.dp
 import com.yingge.frame.BuildConfig
 import com.yingge.frame.FrameApp
 import com.yingge.frame.data.AppSettings
+import com.yingge.frame.data.THINKING_LEVELS
 import com.yingge.frame.ui.components.GhostButton
 import com.yingge.frame.ui.components.GlassCard
 import com.yingge.frame.ui.components.NeonButton
 import com.yingge.frame.ui.components.SectionHeader
+import com.yingge.frame.ui.components.SelectChip
 import com.yingge.frame.ui.components.YinggeTextField
 import com.yingge.frame.ui.theme.Cyan
 import com.yingge.frame.ui.theme.Pink
@@ -164,29 +164,30 @@ fun SettingsScreen(onBack: () -> Unit) {
                         placeholder = "qwen3.8-max",
                         singleLine = true
                     )
-                    Row(
+                    Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(top = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(top = 10.dp)
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("思考模式", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text(
-                                "关闭更快；复杂编排可开启",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextTertiary
-                            )
+                        Text("思考强度", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text(
+                            "关闭最快；低 / 中 / 高 / 极高对应 reasoning_effort。GLM 部分型号强制思考。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            THINKING_LEVELS.forEach { (level, label) ->
+                                SelectChip(label, form.thinkingLevel == level) {
+                                    form = form.copy(thinkingLevel = level)
+                                }
+                            }
                         }
-                        Switch(
-                            checked = form.thinking,
-                            onCheckedChange = { form = form.copy(thinking = it) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Cyan,
-                                checkedTrackColor = Violet.copy(alpha = 0.5f),
-                                uncheckedThumbColor = TextSecondary,
-                                uncheckedTrackColor = Surface2
-                            )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "支持：qwen3.8-max / qwen4-max / qwen3.7 系 / glm-5.x / deepseek-v4.x / auto",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary
                         )
                     }
                     Spacer(Modifier.height(10.dp))

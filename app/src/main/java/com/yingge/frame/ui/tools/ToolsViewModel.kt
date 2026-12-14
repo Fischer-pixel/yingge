@@ -106,7 +106,8 @@ class ToolsViewModel(app: Application) : AndroidViewModel(app) {
                     bmp?.let { CloudAigc.firstFrameDataUri(it) }
                 }
                 val taskId = CloudAigc.startVideo(
-                    settings, videoModel, prompt, videoResolution, videoDuration, dataUri
+                    settings, videoModel, prompt, videoResolution, videoDuration,
+                    dataUri?.let { listOf(CloudAigc.VideoMedia("first_frame", it)) } ?: emptyList()
                 ) { videoProgress = it }
                 val deadline = System.currentTimeMillis() + 15 * 60_000
                 var url: String? = null

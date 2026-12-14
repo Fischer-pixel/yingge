@@ -1,12 +1,17 @@
 package com.yingge.frame.agent
 
+import android.graphics.BitmapFactory
 import com.yingge.frame.cloud.CloudAigc
 import com.yingge.frame.data.CanvasNode
+import com.yingge.frame.data.ChatAttachment
+import com.yingge.frame.data.ChatMessage
 import com.yingge.frame.data.NodeType
 import com.yingge.frame.data.ProjectRepository
 import com.yingge.frame.data.SettingsStore
 import com.yingge.frame.data.Skill
 import com.yingge.frame.data.SkillStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -25,6 +30,8 @@ class AgentEngine(
 
     suspend fun run(
         userText: String,
+        userAttachments: List<ChatAttachment> = emptyList(),
+        history: List<ChatMessage> = emptyList(),
         skill: Skill?,
         onTool: (ToolEvent) -> Unit
     ): String {
@@ -35,30 +42,32 @@ class AgentEngine(
         val messages = JSONArray()
         messages.put(JSONObject().put("role", "system").put("content", systemPrompt(skill = skill)))
 
-        val history = project.messages
+        val recent = history
             .filter { it.role == "user" || it.role == "assistant" }
-            .let { list ->
-                if (list.lastOrNull()?.let { it.role == "user" && it.content == userText } == true) {
-                    list.dropLast(1)
-                } else list
+            .takeLast(30)
+            .filterNot { it.role == "user" && it.content == userText && it.attachments.isEmpty() && userAttachments.isEmpty() }
+        withContext(Dispatchers.IO) {
+            recent.forEach { msg ->
+                messages.put(messageJson(project.id, msg.role, msg.content, msg.attachments))
             }
-        history.takeLast(24)
-            .forEach { messages.put(JSONObject().put("role", it.role).put("content", it.content)) }
-        messages.put(JSONObject().put("role", "user").put("content", userText))
+        }
+        withContext(Dispatchers.IO) {
+            messages.put(messageJson(project.id, "user", userText, userAttachments))
+        }
 
         val toolDefs = toolDefinitions(skill)
         val names = toolDefs.map { it.first }.toSet()
 
         var finalText = ""
         var rounds = 0
-        while (rounds < 8) {
+        while (rounds < 24) {
             rounds++
             val resp = CloudAigc.chat(
                 settings,
                 settings.llmModel,
                 messages,
                 JSONArray().also { arr -> toolDefs.forEach { arr.put(it.second) } },
-                settings.thinking
+                settings.thinkingLevel
             )
             val message = resp.optJSONArray("choices")
                 ?.optJSONObject(0)
@@ -100,8 +109,35 @@ class AgentEngine(
                 )
             }
         }
-        if (finalText.isBlank()) finalText = "工具调用已达上限，请到画布查看结果，或继续吩咐我下一步。"
+        if (finalText.isBlank()) finalText = "工具调用已达 $rounds 轮上限，请到画布查看结果，或继续吩咐我下一步。"
         return finalText
+    }
+
+    /** 用户消息带图时，转成 OpenAI 多模态 content 数组。 */
+    private fun messageJson(
+        projectId: String,
+        role: String,
+        text: String,
+        attachments: List<ChatAttachment>
+    ): JSONObject {
+        if (attachments.isEmpty() || role != "user") {
+            return JSONObject().put("role", role).put("content", text)
+        }
+        val content = JSONArray()
+        if (text.isNotBlank()) {
+            content.put(JSONObject().put("type", "text").put("text", text))
+        }
+        attachments.forEach { att ->
+            val file = repo.mediaFile(projectId, att.mediaName) ?: return@forEach
+            val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() ?: return@forEach
+            val uri = runCatching { CloudAigc.chatImageDataUri(bmp) }.getOrNull() ?: return@forEach
+            content.put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", uri))
+            )
+        }
+        return JSONObject().put("role", role).put("content", content)
     }
 
     // ---------------- 系统提示 ----------------
@@ -129,6 +165,8 @@ class AgentEngine(
             appendLine("节点类型：text 文本、image_gen 生图、video_gen 生视频、tts 配音、stt 转写、image 图片、video 视频、audio 音频。")
             appendLine("新增节点请排布成清晰的从左到右的流程，避免重叠：一般 x=80 + 260*列，y=120 + 200*行。")
             appendLine("回答简洁、具体，不要编造已经完成的结果；执行中的生成任务要告诉用户在画布等待。")
+            appendLine("你会收到当前会话的历史消息与用户上传的图片，请结合上下文连续工作，不要重复询问已经回答过的信息。")
+            appendLine("视频节点提示词可以用 @图1 / @视频1 / @音频1 或 @节点标题 引用已连线的参考素材。")
             appendLine("已安装技能：$skillNames")
             if (skill != null) {
                 appendLine("---- 当前技能：${skill.name} ----")

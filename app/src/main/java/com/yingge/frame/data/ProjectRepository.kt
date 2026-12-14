@@ -102,12 +102,23 @@ class ProjectRepository(
                 status = if (n.status == NodeStatus.RUNNING) NodeStatus.DONE else n.status
             )
         }
+        val conversations = src.conversations.map { c ->
+            c.copy(messages = c.messages.map { m ->
+                m.copy(attachments = m.attachments.map { att ->
+                    val f = File(srcDir, att.mediaName)
+                    if (f.exists()) f.copyTo(File(dstDir, att.mediaName), overwrite = true)
+                    att
+                })
+            })
+        }
         val p = src.copy(
             id = newId,
             name = src.name + " 副本",
             createdAt = System.currentTimeMillis(),
             updatedAt = System.currentTimeMillis(),
-            nodes = nodes
+            nodes = nodes,
+            conversations = conversations,
+            activeConversationId = null
         )
         store.save(p)
         _projects.value = (listOf(p) + _projects.value).sortedByDescending { it.updatedAt }
@@ -187,21 +198,90 @@ class ProjectRepository(
         edit(p.id) { it.copy(edges = it.edges.filterNot { e -> e.id == edgeId }) }
     }
 
-    fun addMessage(message: ChatMessage) {
-        val p = _current.value ?: return
-        edit(p.id) { it.copy(messages = it.messages + message) }
-    }
+    // ---------------- 会话 ----------------
 
-    fun updateMessage(id: String, transform: (ChatMessage) -> ChatMessage) {
+    /** 只有一轮发送成功后才落盘：没有活动会话时新建，失败则完全不留痕。 */
+    fun appendTurn(user: ChatMessage, tools: List<ChatMessage>, assistant: ChatMessage) {
         val p = _current.value ?: return
-        edit(p.id) { proj ->
-            proj.copy(messages = proj.messages.map { if (it.id == id) transform(it) else it })
+        val now = System.currentTimeMillis()
+        val active = p.activeConversation
+        if (active == null) {
+            val title = user.content.trim().replace("\n", " ").take(18)
+                .ifBlank { if (user.attachments.isNotEmpty()) "图片对话" else "新对话" }
+            val conv = Conversation(
+                title = title,
+                createdAt = now,
+                updatedAt = now,
+                messages = listOf(user) + tools + assistant
+            )
+            edit(p.id) {
+                it.copy(
+                    conversations = it.conversations + conv,
+                    activeConversationId = conv.id
+                )
+            }
+        } else {
+            edit(p.id) { proj ->
+                proj.copy(
+                    conversations = proj.conversations.map { c ->
+                        if (c.id == active.id) c.copy(
+                            messages = c.messages + user + tools + assistant,
+                            updatedAt = now
+                        ) else c
+                    }
+                )
+            }
         }
     }
 
-    fun clearMessages() {
+    fun appendMessage(message: ChatMessage) {
         val p = _current.value ?: return
-        edit(p.id) { it.copy(messages = emptyList()) }
+        val active = p.activeConversation ?: return
+        val now = System.currentTimeMillis()
+        edit(p.id) { proj ->
+            proj.copy(conversations = proj.conversations.map { c ->
+                if (c.id == active.id) c.copy(
+                    messages = c.messages + message,
+                    updatedAt = now
+                ) else c
+            })
+        }
+    }
+
+    fun setActiveConversation(id: String?) {
+        val p = _current.value ?: return
+        edit(p.id) { it.copy(activeConversationId = id) }
+    }
+
+    fun deleteConversation(id: String) {
+        val p = _current.value ?: return
+        edit(p.id) {
+            it.copy(
+                conversations = it.conversations.filterNot { c -> c.id == id },
+                activeConversationId = if (it.activeConversationId == id) null else it.activeConversationId
+            )
+        }
+    }
+
+    fun clearConversations() {
+        val p = _current.value ?: return
+        edit(p.id) { it.copy(conversations = emptyList(), activeConversationId = null) }
+    }
+
+    /** 聊天图片落到项目媒体目录，会话里只存文件名。 */
+    suspend fun importChatAttachment(uri: Uri): ChatAttachment? {
+        val p = _current.value ?: return null
+        val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+        val ext = when {
+            mime.contains("png") -> "png"
+            mime.contains("webp") -> "webp"
+            mime.contains("gif") -> "gif"
+            else -> "jpg"
+        }
+        val file = store.copyMediaFromUri(p.id, uri, context, ext)
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+        return ChatAttachment(file.name, mime, opts.outWidth, opts.outHeight)
     }
 
     fun nodeById(id: String): CanvasNode? = _current.value?.nodes?.firstOrNull { it.id == id }
@@ -317,19 +397,19 @@ class ProjectRepository(
             }
 
             NodeType.VIDEO_GEN -> {
-                val prompt = buildPrompt(project, node)
-                if (prompt.isBlank()) throw IllegalArgumentException("请填写视频描述，或连接文本节点")
-                progress("准备首帧…")
-                val firstFrame = findUpstreamMedia(project, node.id) { f -> isImage(f) }
-                    ?.let { file -> runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() }
-                    ?.let { bmp -> runCatching { CloudAigc.firstFrameDataUri(bmp) }.getOrNull() }
+                val rawPrompt = buildPrompt(project, node)
+                if (rawPrompt.isBlank()) throw IllegalArgumentException("请填写视频描述，或连接文本节点")
+                progress("解析参考素材…")
+                val prepared = prepareVideoInput(project, node, rawPrompt)
+                val videoModel = node.model.ifBlank { settings.videoModel }
+                val maxDuration = if (videoModel.startsWith("happywan")) 45 else 30
                 val taskId = CloudAigc.startVideo(
                     settings,
-                    node.model.ifBlank { settings.videoModel },
-                    prompt,
+                    videoModel,
+                    prepared.first,
                     node.resolution.ifBlank { "720P" },
-                    node.duration.coerceAtLeast(2),
-                    firstFrame,
+                    node.duration.coerceIn(2, maxDuration),
+                    prepared.second,
                     progress
                 )
                 val deadline = System.currentTimeMillis() + 15 * 60_000
@@ -431,6 +511,146 @@ class ProjectRepository(
             }
         }
         return parts.distinct().joinToString("\n")
+    }
+
+    // ---------------- @ 参考素材 ----------------
+
+    private data class RefAsset(
+        val node: CanvasNode,
+        val kind: String,   // image / video / audio
+        val index: Int,
+        val file: File?
+    ) {
+        val label: String
+            get() = when (kind) {
+                "image" -> "图$index"
+                "video" -> "视频$index"
+                else -> "音频$index"
+            }
+    }
+
+    private fun mediaRefs(project: Project, nodeId: String): List<RefAsset> {
+        var images = 0
+        var videos = 0
+        var audios = 0
+        val result = mutableListOf<RefAsset>()
+        upstream(project, nodeId).distinctBy { it.id }.forEach { n ->
+            val file = store.mediaFile(project.id, n.mediaName)?.takeIf { it.exists() }
+            val hasUrl = !n.mediaUrl.isNullOrBlank()
+            if (file == null && !hasUrl) return@forEach
+            when {
+                n.type == NodeType.IMAGE || n.type == NodeType.IMAGE_GEN -> {
+                    if (file != null && isImage(file)) {
+                        images++
+                        result.add(RefAsset(n, "image", images, file))
+                    }
+                }
+                n.type == NodeType.VIDEO || n.type == NodeType.VIDEO_GEN -> {
+                    videos++
+                    result.add(RefAsset(n, "video", videos, file))
+                }
+                n.type == NodeType.AUDIO || n.type == NodeType.TTS -> {
+                    if (hasUrl || (file != null && isAudio(file))) {
+                        audios++
+                        result.add(RefAsset(n, "audio", audios, file))
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /** 供节点编辑面板展示可插入的 @ 引用。 */
+    fun referenceHints(nodeId: String): List<Pair<String, String>> {
+        val p = _current.value ?: return emptyList()
+        return mediaRefs(p, nodeId).map { ref ->
+            "@${ref.label}" to (ref.node.title.ifBlank { ref.label })
+        }
+    }
+
+    private fun prepareVideoInput(
+        project: Project,
+        node: CanvasNode,
+        prompt: String
+    ): Pair<String, List<CloudAigc.VideoMedia>> {
+        val refs = mediaRefs(project, node.id)
+        val tokenRegex = Regex("@([^@\\s，。；、,:;!?！？()（）\\[\\]【】]+)")
+        val tokens = tokenRegex.findAll(prompt).toList()
+        if (tokens.isEmpty()) {
+            val firstFrame = findUpstreamMedia(project, node.id) { f -> isImage(f) }
+                ?.let { file -> runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() }
+                ?.let { bmp -> runCatching { CloudAigc.firstFrameDataUri(bmp) }.getOrNull() }
+            return prompt to (firstFrame
+                ?.let { listOf(CloudAigc.VideoMedia("first_frame", it)) }
+                ?: emptyList())
+        }
+
+        val usedKinds = mutableSetOf<String>()
+        val resolved = StringBuilder()
+        var cursor = 0
+        tokens.forEach { match ->
+            resolved.append(prompt, cursor, match.range.first)
+            val token = match.groupValues[1]
+            val ref = resolveReference(refs, token)
+                ?: throw IllegalArgumentException(
+                    "找不到 @$token 对应的已连线素材。可引用：@图1 / @视频1 / @音频1，或 @节点标题"
+                )
+            usedKinds.add(ref.kind)
+            resolved.append(ref.label)
+            cursor = match.range.last + 1
+        }
+        resolved.append(prompt, cursor, prompt.length)
+
+        val media = refs.filter { it.kind in usedKinds }.mapNotNull { ref ->
+            when (ref.kind) {
+                "image" -> {
+                    val file = ref.file ?: return@mapNotNull null
+                    val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@mapNotNull null
+                    val uri = CloudAigc.firstFrameDataUri(bmp)
+                    CloudAigc.VideoMedia("reference_image", uri)
+                }
+                "video" -> {
+                    val url = ref.node.mediaUrl?.takeIf { it.startsWith("http") }
+                        ?: throw IllegalArgumentException(
+                            "@${ref.label} 是本地视频。参考视频需要公网 URL，请给节点填一个可访问的视频链接，或改用首帧图片。"
+                        )
+                    CloudAigc.VideoMedia("reference_video", url)
+                }
+                else -> {
+                    val url = ref.node.mediaUrl?.takeIf { it.startsWith("http") }
+                    if (url != null) {
+                        CloudAigc.VideoMedia("reference_audio", url)
+                    } else {
+                        val file = ref.file ?: return@mapNotNull null
+                        CloudAigc.VideoMedia(
+                            "reference_audio",
+                            CloudAigc.audioDataUri(file.readBytes(), mimeOf(file.name))
+                        )
+                    }
+                }
+            }
+        }
+        return resolved.toString() to media
+    }
+
+    private fun resolveReference(refs: List<RefAsset>, raw: String): RefAsset? {
+        val token = raw.trim()
+        val m = Regex("^(图片|图|视频|音频|image|video|audio)\\s*(\\d+)$", RegexOption.IGNORE_CASE)
+            .find(token)
+        if (m != null) {
+            val kind = when (m.groupValues[1].lowercase()) {
+                "视频", "video" -> "video"
+                "音频", "audio" -> "audio"
+                else -> "image"
+            }
+            val idx = m.groupValues[2].toIntOrNull() ?: return null
+            return refs.firstOrNull { it.kind == kind && it.index == idx }
+        }
+        return refs.firstOrNull {
+            it.node.title.equals(token, ignoreCase = true) ||
+                it.node.title.startsWith(token) ||
+                it.label == token
+        }
     }
 
     private fun findUpstreamMedia(project: Project, nodeId: String, filter: (File) -> Boolean): File? {
