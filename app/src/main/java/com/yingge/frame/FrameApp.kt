@@ -1,0 +1,32 @@
+package com.yingge.frame
+
+import android.app.Application
+import com.yingge.frame.data.ProjectRepository
+import com.yingge.frame.data.ProjectStore
+import com.yingge.frame.data.SettingsStore
+import com.yingge.frame.data.SkillStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+class FrameApp : Application() {
+
+    lateinit var settings: SettingsStore
+        private set
+    lateinit var store: ProjectStore
+        private set
+    lateinit var skills: SkillStore
+        private set
+    lateinit var repo: ProjectRepository
+        private set
+
+    val appScope: CoroutineScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
+
+    override fun onCreate() {
+        super.onCreate()
+        settings = SettingsStore(this)
+        store = ProjectStore(this)
+        skills = SkillStore(this)
+        repo = ProjectRepository(this, store, settings, appScope)
+    }
+}

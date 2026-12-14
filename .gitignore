@@ -1,0 +1,16 @@
+# 密钥与本地路径不入库
+.env
+local.properties
+.gradle/
+.kotlin/
+*.keystore
+*.jks
+.idea/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+.DS_Store
