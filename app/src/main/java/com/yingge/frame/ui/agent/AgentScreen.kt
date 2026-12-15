@@ -121,6 +121,8 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
     val pending by vm.attachments.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     val pendingUser by vm.pendingUser.collectAsStateWithLifecycle()
+    val liveTools by vm.liveTools.collectAsStateWithLifecycle()
+    val runProjectId by vm.runProjectId.collectAsStateWithLifecycle()
     val editingLast by vm.editingLast.collectAsStateWithLifecycle()
     val editText by vm.editText.collectAsStateWithLifecycle()
     var input by rememberSaveable { mutableStateOf("") }
@@ -133,14 +135,16 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
     val conversations = project?.conversations?.sortedByDescending { it.updatedAt } ?: emptyList()
     val installed = skills.filter { it.installed }
     val selectedSkill = installed.firstOrNull { it.id == skillId }
+    val showRun = running && runProjectId == project?.id
 
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) vm.attachImage(uri) }
 
-    LaunchedEffect(messages.size, pendingUser, running, error) {
-        val total = messages.size + (if (pendingUser != null) 1 else 0) +
-            (if (running) 1 else 0) + (if (error != null) 1 else 0)
+    LaunchedEffect(messages.size, pendingUser, liveTools.size, showRun, error, project?.id) {
+        val total = messages.size + (if (showRun) liveTools.size else 0) +
+            (if (showRun && pendingUser != null) 1 else 0) +
+            (if (showRun) 1 else 0) + (if (error != null) 1 else 0)
         if (total > 0) listState.animateScrollToItem(total - 1)
     }
     LaunchedEffect(editText) {
@@ -228,7 +232,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (messages.isEmpty() && !running && error == null) {
+                if (messages.isEmpty() && !showRun && error == null) {
                     item {
                         AgentWelcome(
                             hasHistory = conversations.isNotEmpty(),
@@ -245,16 +249,26 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                         message = msg,
                         projectId = project?.id.orEmpty(),
                         isLatestAssistant = index == lastAssistantIndex && lastUserIndex >= 0 && !running,
+                        isLatestUser = index == lastUserIndex && !running,
                         onRegenerate = vm::regenerate,
                         onEditPrevious = vm::beginEditLast
                     )
                 }
-                pendingUser?.let { pendingMsg ->
-                    item(key = "pending-${pendingMsg.id}") {
+                if (showRun) {
+                    val pendingMsg = pendingUser
+                    if (pendingMsg != null) {
+                        item(key = "pending-${pendingMsg.id}") {
+                            MessageBubble(
+                                message = pendingMsg,
+                                projectId = project?.id.orEmpty(),
+                                isPending = true
+                            )
+                        }
+                    }
+                    items(liveTools, key = { "live-${it.id}" }) { tool ->
                         MessageBubble(
-                            message = pendingMsg,
-                            projectId = project?.id.orEmpty(),
-                            isPending = true
+                            message = tool,
+                            projectId = project?.id.orEmpty()
                         )
                     }
                 }
@@ -263,7 +277,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                         ErrorBubble(error!!, onDismiss = vm::dismissError)
                     }
                 }
-                if (running) {
+                if (showRun) {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AssistantAvatar()
@@ -275,7 +289,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    "正在思考、调用工具…（最多 24 轮）",
+                                    "正在思考、调用工具…（最多 ${settings.agentToolRounds} 轮）",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextTertiary
                                 )
@@ -776,6 +790,7 @@ private fun MessageBubble(
     projectId: String,
     isPending: Boolean = false,
     isLatestAssistant: Boolean = false,
+    isLatestUser: Boolean = false,
     onRegenerate: (() -> Unit)? = null,
     onEditPrevious: (() -> Unit)? = null
 ) {
@@ -823,6 +838,8 @@ private fun MessageBubble(
                             Text(message.content, style = MaterialTheme.typography.bodyLarge, color = Color.White)
                         }
                     }
+                }
+                if (message.content.isNotBlank() || isPending || isLatestUser) {
                     Row(
                         Modifier.padding(top = 2.dp, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -835,7 +852,12 @@ private fun MessageBubble(
                                 modifier = Modifier.padding(horizontal = 6.dp)
                             )
                         }
-                        MessageAction(Icons.Outlined.ContentCopy, "复制消息", ::copyText)
+                        if (message.content.isNotBlank()) {
+                            MessageAction(Icons.Outlined.ContentCopy, "复制消息", ::copyText)
+                        }
+                        if (isLatestUser && !isPending) {
+                            MessageAction(Icons.Outlined.Edit, "重新编辑") { onEditPrevious?.invoke() }
+                        }
                     }
                 }
             }
@@ -894,7 +916,6 @@ private fun MessageBubble(
                     }
                     if (isLatestAssistant && !isPending) {
                         MessageAction(Icons.Outlined.Refresh, "重新生成") { onRegenerate?.invoke() }
-                        MessageAction(Icons.Outlined.Edit, "编辑上一条") { onEditPrevious?.invoke() }
                     }
                 }
             }
