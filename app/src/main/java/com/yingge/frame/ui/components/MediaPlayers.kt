@@ -3,6 +3,7 @@ package com.yingge.frame.ui.components
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import android.net.Uri
 import android.view.ViewGroup
 import android.widget.MediaController
 import android.widget.VideoView
@@ -10,23 +11,30 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -39,18 +47,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.yingge.frame.ui.theme.Cyan
+import com.yingge.frame.ui.theme.Ink
+import com.yingge.frame.ui.theme.Surface1
 import com.yingge.frame.ui.theme.Surface2
 import com.yingge.frame.ui.theme.TextPrimary
+import com.yingge.frame.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun VideoPreview(file: File, modifier: Modifier = Modifier) {
+fun VideoPreview(file: File, modifier: Modifier = Modifier, autoPlay: Boolean = false) {
     val context = LocalContext.current
     AndroidView(
         factory = {
@@ -62,8 +76,15 @@ fun VideoPreview(file: File, modifier: Modifier = Modifier) {
                 val controller = MediaController(context)
                 controller.setAnchorView(this)
                 setMediaController(controller)
-                setOnPreparedListener { it.isLooping = true }
+                setOnPreparedListener {
+                    it.isLooping = true
+                    if (autoPlay) {
+                        start()
+                        controller.show(0)
+                    }
+                }
                 setVideoPath(file.absolutePath)
+                tag = file.absolutePath
             }
         },
         update = { view ->
@@ -78,8 +99,45 @@ fun VideoPreview(file: File, modifier: Modifier = Modifier) {
     )
 }
 
+/** 播放公网视频链接（参考视频或素材链接）。 */
 @Composable
-fun AudioPlayerBar(file: File, modifier: Modifier = Modifier) {
+fun VideoUrlPreview(url: String, modifier: Modifier = Modifier, autoPlay: Boolean = false) {
+    val context = LocalContext.current
+    AndroidView(
+        factory = {
+            VideoView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                val controller = MediaController(context)
+                controller.setAnchorView(this)
+                setMediaController(controller)
+                setOnPreparedListener {
+                    it.isLooping = true
+                    if (autoPlay) {
+                        start()
+                        controller.show(0)
+                    }
+                }
+                setVideoURI(Uri.parse(url))
+                tag = url
+            }
+        },
+        update = { view ->
+            if (view.tag != url) {
+                view.tag = url
+                view.setVideoURI(Uri.parse(url))
+            }
+        },
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black)
+    )
+}
+
+@Composable
+fun AudioPlayerBar(file: File, modifier: Modifier = Modifier, autoPlay: Boolean = false) {
     var playing by remember(file) { mutableStateOf(false) }
     val player = remember(file) {
         runCatching {
@@ -92,6 +150,12 @@ fun AudioPlayerBar(file: File, modifier: Modifier = Modifier) {
     }
     DisposableEffect(file) {
         onDispose { runCatching { player?.release() } }
+    }
+    LaunchedEffect(player, autoPlay) {
+        if (autoPlay && player != null) {
+            runCatching { if (!player.isPlaying) player.start() }
+            playing = true
+        }
     }
     Row(
         modifier
@@ -151,9 +215,15 @@ fun AudioPlayerBar(file: File, modifier: Modifier = Modifier) {
 
 /** 公网音频：直接流式播放参考音频资产。 */
 @Composable
-fun AudioUrlPlayerBar(url: String, label: String = "参考音频", modifier: Modifier = Modifier) {
+fun AudioUrlPlayerBar(
+    url: String,
+    label: String = "参考音频",
+    modifier: Modifier = Modifier,
+    autoPlay: Boolean = false
+) {
     var playing by remember(url) { mutableStateOf(false) }
     var prepared by remember(url) { mutableStateOf(false) }
+    var failed by remember(url) { mutableStateOf(false) }
     val player = remember(url) {
         runCatching {
             MediaPlayer().apply {
@@ -164,7 +234,16 @@ fun AudioUrlPlayerBar(url: String, label: String = "参考音频", modifier: Mod
                         .build()
                 )
                 setDataSource(url)
-                setOnPreparedListener { prepared = true }
+                setOnPreparedListener {
+                    failed = false
+                    prepared = true
+                }
+                setOnErrorListener { _, _, _ ->
+                    prepared = false
+                    playing = false
+                    failed = true
+                    true
+                }
                 setOnCompletionListener { playing = false }
                 prepareAsync()
             }
@@ -173,11 +252,17 @@ fun AudioUrlPlayerBar(url: String, label: String = "参考音频", modifier: Mod
     DisposableEffect(url) {
         onDispose { runCatching { player?.release() } }
     }
+    LaunchedEffect(prepared, autoPlay) {
+        if (prepared && autoPlay && player != null) {
+            runCatching { if (!player.isPlaying) player.start() }
+            playing = true
+        }
+    }
     Row(
         modifier
             .clip(RoundedCornerShape(12.dp))
             .background(Surface2.copy(alpha = 0.8f))
-            .clickable {
+            .clickable(enabled = !failed) {
                 val p = player ?: return@clickable
                 if (!prepared) return@clickable
                 if (playing) {
@@ -206,9 +291,13 @@ fun AudioUrlPlayerBar(url: String, label: String = "参考音频", modifier: Mod
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            if (prepared) label else "加载中…",
+            when {
+                failed -> "加载失败"
+                prepared -> label
+                else -> "加载中…"
+            },
             style = MaterialTheme.typography.labelSmall,
-            color = TextPrimary,
+            color = if (failed) Color(0xFFF87171) else TextPrimary,
             modifier = Modifier.weight(1f)
         )
         Text("公网", style = MaterialTheme.typography.labelSmall, color = Cyan)
@@ -258,6 +347,107 @@ fun VideoThumb(file: File?, modifier: Modifier = Modifier) {
                     tint = Color.White,
                     modifier = Modifier.size(20.dp)
                 )
+            }
+        }
+    }
+}
+
+/** 全屏播放弹层：画布上直接播放生成的视频或音频。 */
+@Composable
+fun MediaPlaybackDialog(
+    title: String,
+    video: Boolean,
+    file: File?,
+    url: String?,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xFF07070C))
+                .systemBarsPadding()
+                .padding(16.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    title.ifBlank { if (video) "视频" else "音频" },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, "关闭", tint = TextPrimary)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                val local = file?.takeIf { it.exists() }
+                if (video) {
+                    when {
+                        local != null -> VideoPreview(
+                            file = local,
+                            modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                            autoPlay = true
+                        )
+                        !url.isNullOrBlank() -> VideoUrlPreview(
+                            url = url,
+                            modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                            autoPlay = true
+                        )
+                        else -> Text("暂无可播放的视频", color = TextSecondary)
+                    }
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            Modifier
+                                .size(120.dp)
+                                .background(Cyan.copy(alpha = 0.12f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.PlayArrow,
+                                null,
+                                tint = Cyan,
+                                modifier = Modifier.size(54.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        when {
+                            local != null -> AudioPlayerBar(
+                                file = local,
+                                modifier = Modifier.fillMaxWidth(),
+                                autoPlay = true
+                            )
+                            !url.isNullOrBlank() -> AudioUrlPlayerBar(
+                                url = url,
+                                label = title.ifBlank { "音频" },
+                                modifier = Modifier.fillMaxWidth(),
+                                autoPlay = true
+                            )
+                            else -> Text("暂无可播放的音频", color = TextSecondary)
+                        }
+                    }
+                }
             }
         }
     }

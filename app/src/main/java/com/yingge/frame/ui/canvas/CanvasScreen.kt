@@ -86,6 +86,7 @@ import com.yingge.frame.data.NodeType
 import com.yingge.frame.data.Project
 import com.yingge.frame.ui.components.EmptyHint
 import com.yingge.frame.ui.components.GlassCard
+import com.yingge.frame.ui.components.MediaPlaybackDialog
 import com.yingge.frame.ui.components.NeonButton
 import com.yingge.frame.ui.components.SelectChip
 import com.yingge.frame.ui.components.TypeIcon
@@ -127,6 +128,7 @@ fun CanvasScreen(onBack: () -> Unit) {
     var offset by remember(p.id) { mutableStateOf(Offset.Zero) }
     var selectedId by remember(p.id) { mutableStateOf<String?>(null) }
     var editingId by remember(p.id) { mutableStateOf<String?>(null) }
+    var playNodeId by remember(p.id) { mutableStateOf<String?>(null) }
     var linkSourceId by remember(p.id) { mutableStateOf<String?>(null) }
     var showAddSheet by remember { mutableStateOf(false) }
     var addAt by remember { mutableStateOf(Offset(80f, 120f)) }
@@ -346,6 +348,11 @@ fun CanvasScreen(onBack: () -> Unit) {
                                 }
                             },
                             onDoubleTap = {
+                                selectedId = node.id
+                                editingId = node.id
+                            },
+                            onPlay = { playNodeId = node.id },
+                            onOpenVersions = {
                                 selectedId = node.id
                                 editingId = node.id
                             }
@@ -629,7 +636,21 @@ fun CanvasScreen(onBack: () -> Unit) {
                     onPickAudio = {
                         audioTargetId = editing.id
                         audioLauncher.launch("audio/*")
-                    }
+                    },
+                    onSelectVersion = { vid -> app.repo.selectVersion(editing.id, vid) }
+                )
+            }
+        }
+
+        playNodeId?.let { id ->
+            val playing = p.nodes.firstOrNull { it.id == id }
+            if (playing != null) {
+                MediaPlaybackDialog(
+                    title = playing.title,
+                    video = playing.type == NodeType.VIDEO || playing.type == NodeType.VIDEO_GEN,
+                    file = app.repo.mediaFile(p.id, playing.mediaName),
+                    url = playing.mediaUrl,
+                    onDismiss = { playNodeId = null }
                 )
             }
         }

@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
@@ -28,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,13 +39,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yingge.frame.FrameApp
 import com.yingge.frame.data.BUILTIN_AUDIO_ASSETS
 import com.yingge.frame.data.CanvasNode
+import com.yingge.frame.data.NodeAssetVersion
 import com.yingge.frame.data.NodeStatus
 import com.yingge.frame.data.NodeType
+import com.yingge.frame.data.videoMaxDuration
 import com.yingge.frame.ui.components.AudioPlayerBar
 import com.yingge.frame.ui.components.AudioUrlPlayerBar
 import com.yingge.frame.ui.components.GhostButton
@@ -52,15 +58,20 @@ import com.yingge.frame.ui.components.SelectChip
 import com.yingge.frame.ui.components.StatusPill
 import com.yingge.frame.ui.components.TypePill
 import com.yingge.frame.ui.components.VideoPreview
+import com.yingge.frame.ui.components.VideoUrlPreview
 import com.yingge.frame.ui.components.YinggeTextField
 import com.yingge.frame.ui.theme.Pink
 import com.yingge.frame.ui.theme.Red
 import com.yingge.frame.ui.theme.Surface1
+import com.yingge.frame.ui.theme.Surface2
 import com.yingge.frame.ui.theme.TextPrimary
 import com.yingge.frame.ui.theme.TextSecondary
 import com.yingge.frame.ui.theme.TextTertiary
 import com.yingge.frame.ui.theme.Violet
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 val IMAGE_MODELS = listOf(
     "wan2.7-image" to "Wan 2.7",
@@ -88,7 +99,8 @@ fun NodeEditorSheet(
     onRun: () -> Unit,
     onStop: () -> Unit,
     onDelete: () -> Unit,
-    onPickAudio: () -> Unit
+    onPickAudio: () -> Unit,
+    onSelectVersion: (String) -> Unit = {}
 ) {
     val app = LocalContext.current.applicationContext as FrameApp
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -98,23 +110,41 @@ fun NodeEditorSheet(
     var size by remember(node.id) { mutableStateOf(node.size) }
     var resolution by remember(node.id) { mutableStateOf(node.resolution) }
     var duration by remember(node.id) { mutableStateOf(node.duration) }
+    var durationText by remember(node.id) { mutableStateOf(node.duration.toString()) }
     var voice by remember(node.id) { mutableStateOf(node.voice) }
     var mediaUrl by remember(node.id) { mutableStateOf(node.mediaUrl.orEmpty()) }
+    var versionId by remember(node.id) {
+        mutableStateOf(node.activeVersionId ?: node.versions.lastOrNull()?.id)
+    }
+    LaunchedEffect(node.activeVersionId, node.versions.size) {
+        node.activeVersionId?.let { versionId = it }
+    }
 
-    val mediaFile = app.repo.mediaFile(projectId, node.mediaName)
+    val selectedVersion = node.versions.firstOrNull { it.id == versionId } ?: node.versions.lastOrNull()
+    val mediaFile = app.repo.mediaFile(projectId, selectedVersion?.mediaName ?: node.mediaName)
     val running = node.status == NodeStatus.RUNNING
     val refs = if (node.type == NodeType.VIDEO_GEN) app.repo.referenceHints(node.id) else emptyList()
+    val effectiveModel = model.ifBlank {
+        if (node.type == NodeType.IMAGE_GEN) "wan2.7-image" else if (node.type == NodeType.VIDEO_GEN) "wan3.0-video" else ""
+    }
+    val maxDuration = videoMaxDuration(effectiveModel)
 
-    fun build(): CanvasNode = node.copy(
-        title = title.trim(),
-        prompt = prompt.trim(),
-        model = model.trim(),
-        size = size,
-        resolution = resolution,
-        duration = duration,
-        voice = voice,
-        mediaUrl = mediaUrl.trim().ifBlank { null }
-    )
+    fun build(): CanvasNode {
+        val chosen = node.versions.firstOrNull { it.id == versionId }
+        val finalDuration = if (node.type == NodeType.VIDEO_GEN) duration.coerceIn(2, maxDuration) else duration
+        return node.copy(
+            title = title.trim(),
+            prompt = prompt.trim(),
+            model = model.trim(),
+            size = size,
+            resolution = resolution,
+            duration = finalDuration,
+            voice = voice,
+            mediaName = chosen?.mediaName ?: node.mediaName,
+            mediaUrl = chosen?.mediaUrl ?: mediaUrl.trim().ifBlank { null },
+            activeVersionId = chosen?.id ?: node.activeVersionId
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -210,8 +240,16 @@ fun NodeEditorSheet(
                             val selected = model.ifBlank { if (node.type == NodeType.IMAGE_GEN) "wan2.7-image" else "wan3.0-video" } == id
                             SelectChip(label, selected, Modifier.weight(1f)) {
                                 model = id
-                                if (node.type == NodeType.VIDEO_GEN && id == "happywan") {
-                                    if (duration < 5) duration = 10
+                                if (node.type == NodeType.VIDEO_GEN) {
+                                    val limit = videoMaxDuration(id)
+                                    if (duration > limit) {
+                                        duration = limit
+                                        durationText = limit.toString()
+                                    }
+                                    if (id == "happywan" && duration < 5) {
+                                        duration = 10
+                                        durationText = "10"
+                                    }
                                 }
                             }
                         }
@@ -243,9 +281,24 @@ fun NodeEditorSheet(
                         else listOf(3, 5, 10, 15, 30)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             durations.forEach { d ->
-                                SelectChip("${d}s", duration == d) { duration = d }
+                                SelectChip("${d}s", duration == d) {
+                                    duration = d
+                                    durationText = d.toString()
+                                }
                             }
                         }
+                        Spacer(Modifier.height(10.dp))
+                        YinggeTextField(
+                            value = durationText,
+                            onValueChange = { raw ->
+                                val digits = raw.filter { it.isDigit() }.take(3)
+                                durationText = digits
+                                digits.toIntOrNull()?.let { duration = it.coerceIn(2, maxDuration) }
+                            },
+                            label = "自定义时长（2–${maxDuration} 秒的任意整数）",
+                            placeholder = "例如 8",
+                            singleLine = true
+                        )
                     }
                 }
 
@@ -358,6 +411,12 @@ fun NodeEditorSheet(
                         Spacer(Modifier.height(10.dp))
                         if (node.type == NodeType.AUDIO) {
                             AudioUrlPlayerBar(mediaUrl, label = title.ifBlank { "参考音频" })
+                        } else {
+                            VideoUrlPreview(
+                                url = mediaUrl,
+                                modifier = Modifier.fillMaxWidth().height(190.dp),
+                                autoPlay = true
+                            )
                         }
                     }
                 }
@@ -370,18 +429,27 @@ fun NodeEditorSheet(
 
             if (mediaFile != null && mediaFile.exists()) {
                 Spacer(Modifier.height(16.dp))
-                Text("输出", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Text(
+                    if (node.versions.size > 1) "当前版本预览" else "输出",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary
+                )
                 Spacer(Modifier.height(8.dp))
                 when {
                     node.type == NodeType.VIDEO || node.type == NodeType.VIDEO_GEN -> {
-                        VideoPreview(file = mediaFile, modifier = Modifier.fillMaxWidth().height(210.dp))
+                        VideoPreview(
+                            file = mediaFile,
+                            modifier = Modifier.fillMaxWidth().height(210.dp),
+                            autoPlay = true
+                        )
                     }
                     node.type == NodeType.AUDIO || node.type == NodeType.TTS -> {
                         AudioPlayerBar(file = mediaFile, modifier = Modifier.fillMaxWidth())
-                        if (node.type == NodeType.TTS && node.text.isNotBlank()) {
+                        val shownText = selectedVersion?.text?.takeIf { it.isNotBlank() } ?: node.text
+                        if ((node.type == NodeType.TTS || node.versions.isNotEmpty()) && shownText.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                node.text,
+                                shownText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 maxLines = 4,
@@ -393,6 +461,42 @@ fun NodeEditorSheet(
                         ImagePreview(
                             file = mediaFile,
                             modifier = Modifier.fillMaxWidth().height(200.dp)
+                        )
+                    }
+                }
+            }
+
+            if (node.versions.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("素材版本", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "共 ${node.versions.size} 个 · 点击切换当前素材",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    node.versions.reversed().forEach { v ->
+                        val number = node.versions.indexOf(v) + 1
+                        SelectChip("V$number", v.id == selectedVersion?.id) {
+                            versionId = v.id
+                            onSelectVersion(v.id)
+                        }
+                    }
+                }
+                selectedVersion?.let { v ->
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        VersionDetailCard(
+                            version = v,
+                            nodeType = node.type,
+                            modifier = Modifier.fillMaxWidth(0.92f)
                         )
                     }
                 }
@@ -434,6 +538,76 @@ fun NodeEditorSheet(
                 color = TextTertiary
             )
         }
+    }
+}
+
+@Composable
+private fun VersionDetailCard(
+    version: NodeAssetVersion,
+    nodeType: NodeType,
+    modifier: Modifier = Modifier
+) {
+    val time = remember(version.createdAt) {
+        SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(version.createdAt))
+    }
+    Column(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Surface2.copy(alpha = 0.55f))
+            .padding(12.dp)
+    ) {
+        Text("本次生成参数", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+        Spacer(Modifier.height(8.dp))
+        VersionParamRow("生成时间", time)
+        if (version.model.isNotBlank()) VersionParamRow("模型", version.model)
+        when (nodeType) {
+            NodeType.IMAGE, NodeType.IMAGE_GEN -> {
+                if (version.size.isNotBlank()) VersionParamRow("尺寸", version.size)
+            }
+            NodeType.VIDEO, NodeType.VIDEO_GEN -> {
+                if (version.resolution.isNotBlank()) VersionParamRow("分辨率", version.resolution)
+                if (version.duration > 0) VersionParamRow("时长", "${version.duration} 秒")
+            }
+            NodeType.AUDIO, NodeType.TTS -> {
+                if (version.voice.isNotBlank()) VersionParamRow("音色", version.voice)
+            }
+            else -> Unit
+        }
+        if (version.prompt.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text("提示词", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                version.prompt,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextPrimary,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun VersionParamRow(label: String, value: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextTertiary,
+            modifier = Modifier.width(64.dp)
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextPrimary,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 

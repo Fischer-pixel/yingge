@@ -26,6 +26,53 @@ enum class NodeType(val label: String, val emoji: String) {
 
 enum class NodeStatus { IDLE, RUNNING, DONE, ERROR }
 
+/** 模型支持的最长视频时长（秒）。 */
+fun videoMaxDuration(model: String): Int = if (model.startsWith("happywan")) 45 else 30
+
+/** 一次生成留下的素材与参数快照。 */
+data class NodeAssetVersion(
+    val id: String = UUID.randomUUID().toString(),
+    val mediaName: String? = null,
+    val mediaUrl: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val model: String = "",
+    val prompt: String = "",
+    val size: String = "",
+    val resolution: String = "",
+    val duration: Int = 0,
+    val voice: String = "",
+    val text: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("mediaName", mediaName ?: JSONObject.NULL)
+        .put("mediaUrl", mediaUrl ?: JSONObject.NULL)
+        .put("createdAt", createdAt)
+        .put("model", model)
+        .put("prompt", prompt)
+        .put("size", size)
+        .put("resolution", resolution)
+        .put("duration", duration)
+        .put("voice", voice)
+        .put("text", text)
+
+    companion object {
+        fun fromJson(o: JSONObject): NodeAssetVersion = NodeAssetVersion(
+            id = o.optString("id", UUID.randomUUID().toString()),
+            mediaName = if (o.isNull("mediaName")) null else o.optString("mediaName").ifEmpty { null },
+            mediaUrl = if (o.isNull("mediaUrl")) null else o.optString("mediaUrl").ifEmpty { null },
+            createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+            model = o.optString("model"),
+            prompt = o.optString("prompt"),
+            size = o.optString("size"),
+            resolution = o.optString("resolution"),
+            duration = o.optInt("duration", 0),
+            voice = o.optString("voice"),
+            text = o.optString("text")
+        )
+    }
+}
+
 data class CanvasNode(
     val id: String = UUID.randomUUID().toString(),
     val type: NodeType = NodeType.TEXT,
@@ -44,49 +91,88 @@ data class CanvasNode(
     val resolution: String = "720P",
     val duration: Int = 5,
     val voice: String = "longanlingxin",
+    /** 历史生成结果，按时间从旧到新。 */
+    val versions: List<NodeAssetVersion> = emptyList(),
+    val activeVersionId: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 ) {
-    fun toJson(): JSONObject = JSONObject()
-        .put("id", id)
-        .put("type", type.name)
-        .put("x", x.toDouble())
-        .put("y", y.toDouble())
-        .put("title", title)
-        .put("prompt", prompt)
-        .put("text", text)
-        .put("mediaName", mediaName ?: JSONObject.NULL)
-        .put("mediaUrl", mediaUrl ?: JSONObject.NULL)
-        .put("status", status.name)
-        .put("statusText", statusText)
-        .put("error", error ?: JSONObject.NULL)
-        .put("model", model)
-        .put("size", size)
-        .put("resolution", resolution)
-        .put("duration", duration)
-        .put("voice", voice)
-        .put("createdAt", createdAt)
+    val activeVersion: NodeAssetVersion?
+        get() = versions.firstOrNull { it.id == activeVersionId } ?: versions.lastOrNull()
+
+    /** 旧项目里已有素材但没有版本记录时，补一条初始版本。 */
+    fun ensureInitialVersion(): CanvasNode {
+        if (versions.isNotEmpty() || (mediaName == null && mediaUrl.isNullOrBlank())) return this
+        val version = NodeAssetVersion(
+            mediaName = mediaName,
+            mediaUrl = mediaUrl,
+            createdAt = createdAt,
+            model = model,
+            prompt = prompt,
+            size = size,
+            resolution = resolution,
+            duration = duration,
+            voice = voice,
+            text = text
+        )
+        return copy(versions = listOf(version), activeVersionId = version.id)
+    }
+
+    fun toJson(): JSONObject {
+        val v = JSONArray().also { arr -> versions.forEach { arr.put(it.toJson()) } }
+        return JSONObject()
+            .put("id", id)
+            .put("type", type.name)
+            .put("x", x.toDouble())
+            .put("y", y.toDouble())
+            .put("title", title)
+            .put("prompt", prompt)
+            .put("text", text)
+            .put("mediaName", mediaName ?: JSONObject.NULL)
+            .put("mediaUrl", mediaUrl ?: JSONObject.NULL)
+            .put("status", status.name)
+            .put("statusText", statusText)
+            .put("error", error ?: JSONObject.NULL)
+            .put("model", model)
+            .put("size", size)
+            .put("resolution", resolution)
+            .put("duration", duration)
+            .put("voice", voice)
+            .put("versions", v)
+            .put("activeVersionId", activeVersionId ?: JSONObject.NULL)
+            .put("createdAt", createdAt)
+    }
 
     companion object {
-        fun fromJson(o: JSONObject): CanvasNode = CanvasNode(
-            id = o.optString("id", UUID.randomUUID().toString()),
-            type = NodeType.from(o.optString("type")),
-            x = o.optDouble("x", 0.0).toFloat(),
-            y = o.optDouble("y", 0.0).toFloat(),
-            title = o.optString("title"),
-            prompt = o.optString("prompt"),
-            text = o.optString("text"),
-            mediaName = if (o.isNull("mediaName")) null else o.optString("mediaName").ifEmpty { null },
-            mediaUrl = if (o.isNull("mediaUrl")) null else o.optString("mediaUrl").ifEmpty { null },
-            status = runCatching { NodeStatus.valueOf(o.optString("status")) }.getOrDefault(NodeStatus.IDLE),
-            statusText = o.optString("statusText"),
-            error = if (o.isNull("error")) null else o.optString("error"),
-            model = o.optString("model"),
-            size = o.optString("size", "1024*1024"),
-            resolution = o.optString("resolution", "720P"),
-            duration = o.optInt("duration", 5),
-            voice = o.optString("voice", "longanlingxin"),
-            createdAt = o.optLong("createdAt", System.currentTimeMillis())
-        )
+        fun fromJson(o: JSONObject): CanvasNode {
+            val versions = mutableListOf<NodeAssetVersion>()
+            o.optJSONArray("versions")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    runCatching { versions.add(NodeAssetVersion.fromJson(arr.getJSONObject(i))) }
+                }
+            }
+            return CanvasNode(
+                id = o.optString("id", UUID.randomUUID().toString()),
+                type = NodeType.from(o.optString("type")),
+                x = o.optDouble("x", 0.0).toFloat(),
+                y = o.optDouble("y", 0.0).toFloat(),
+                title = o.optString("title"),
+                prompt = o.optString("prompt"),
+                text = o.optString("text"),
+                mediaName = if (o.isNull("mediaName")) null else o.optString("mediaName").ifEmpty { null },
+                mediaUrl = if (o.isNull("mediaUrl")) null else o.optString("mediaUrl").ifEmpty { null },
+                status = runCatching { NodeStatus.valueOf(o.optString("status")) }.getOrDefault(NodeStatus.IDLE),
+                statusText = o.optString("statusText"),
+                error = if (o.isNull("error")) null else o.optString("error"),
+                model = o.optString("model"),
+                size = o.optString("size", "1024*1024"),
+                resolution = o.optString("resolution", "720P"),
+                duration = o.optInt("duration", 5),
+                voice = o.optString("voice", "longanlingxin"),
+                versions = versions,
+                activeVersionId = if (o.isNull("activeVersionId")) null else o.optString("activeVersionId").ifEmpty { null },
+                createdAt = o.optLong("createdAt", System.currentTimeMillis())
+            ).ensureInitialVersion()
+        }
     }
 }
 

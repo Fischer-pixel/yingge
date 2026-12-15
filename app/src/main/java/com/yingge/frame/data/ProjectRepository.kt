@@ -90,15 +90,20 @@ class ProjectRepository(
         val srcDir = store.mediaDir(src.id)
         val dstDir = store.mediaDir(newId)
         val nodes = src.nodes.map { n ->
-            val copied = n.mediaName?.let { name ->
-                val f = File(srcDir, name)
-                if (f.exists()) {
-                    f.copyTo(File(dstDir, name), overwrite = true)
-                    name
-                } else null
+            val copiedNames = mutableMapOf<String, String?>()
+            fun copyMedia(name: String?): String? {
+                if (name == null) return null
+                return copiedNames.getOrPut(name) {
+                    val f = File(srcDir, name)
+                    if (f.exists()) {
+                        f.copyTo(File(dstDir, name), overwrite = true)
+                        name
+                    } else null
+                }
             }
             n.copy(
-                mediaName = copied,
+                mediaName = copyMedia(n.mediaName),
+                versions = n.versions.map { v -> v.copy(mediaName = copyMedia(v.mediaName)) },
                 status = if (n.status == NodeStatus.RUNNING) NodeStatus.DONE else n.status
             )
         }
@@ -231,6 +236,37 @@ class ProjectRepository(
                     }
                 )
             }
+        }
+    }
+
+    /** 重新生成或编辑上一条后，用新的一轮替换最后一条用户消息及其后续内容。 */
+    fun replaceLastExchange(user: ChatMessage, tools: List<ChatMessage>, assistant: ChatMessage) {
+        val p = _current.value ?: return
+        val active = p.activeConversation ?: return
+        val idx = active.messages.indexOfLast { it.role == "user" }
+        if (idx < 0) return
+        val now = System.currentTimeMillis()
+        val newMessages = active.messages.take(idx) + user + tools + assistant
+        edit(p.id) { proj ->
+            proj.copy(conversations = proj.conversations.map { c ->
+                if (c.id == active.id) c.copy(messages = newMessages, updatedAt = now) else c
+            })
+        }
+    }
+
+    /** 切换节点的当前素材版本。 */
+    fun selectVersion(nodeId: String, versionId: String) {
+        val p = _current.value ?: return
+        updateNodeById(p.id, nodeId) { n ->
+            val v = n.versions.firstOrNull { it.id == versionId } ?: return@updateNodeById n
+            n.copy(
+                mediaName = v.mediaName,
+                mediaUrl = v.mediaUrl,
+                activeVersionId = v.id,
+                status = NodeStatus.DONE,
+                statusText = "已完成",
+                error = null
+            )
         }
     }
 
@@ -382,16 +418,26 @@ class ProjectRepository(
             NodeType.IMAGE_GEN -> {
                 val prompt = buildPrompt(project, node)
                 if (prompt.isBlank()) throw IllegalArgumentException("请填写画面描述，或连接一个文本节点")
+                val usedModel = node.model.ifBlank { settings.imageModel }
+                val usedSize = node.size.ifBlank { "1024*1024" }
                 val bytes = CloudAigc.generateImage(
-                    settings, prompt,
-                    node.model.ifBlank { settings.imageModel },
-                    node.size.ifBlank { "1024*1024" },
-                    progress
+                    settings, prompt, usedModel, usedSize, progress
                 )
                 val name = "img-${node.id.take(6)}-${System.currentTimeMillis()}.png"
                 store.saveMedia(projectId, name, bytes)
+                val version = NodeAssetVersion(
+                    mediaName = name,
+                    model = usedModel,
+                    prompt = prompt,
+                    size = usedSize
+                )
                 updateNodeById(projectId, nodeId) {
-                    it.copy(status = NodeStatus.DONE, statusText = "已完成", mediaName = name, error = null)
+                    it.copy(
+                        status = NodeStatus.DONE, statusText = "已完成",
+                        mediaName = name, error = null,
+                        versions = it.versions + version,
+                        activeVersionId = version.id
+                    )
                 }
                 markCoverIfNeeded(projectId, name)
             }
@@ -402,13 +448,14 @@ class ProjectRepository(
                 progress("解析参考素材…")
                 val prepared = prepareVideoInput(project, node, rawPrompt)
                 val videoModel = node.model.ifBlank { settings.videoModel }
-                val maxDuration = if (videoModel.startsWith("happywan")) 45 else 30
+                val usedResolution = node.resolution.ifBlank { "720P" }
+                val usedDuration = node.duration.coerceIn(2, videoMaxDuration(videoModel))
                 val taskId = CloudAigc.startVideo(
                     settings,
                     videoModel,
                     prepared.first,
-                    node.resolution.ifBlank { "720P" },
-                    node.duration.coerceIn(2, maxDuration),
+                    usedResolution,
+                    usedDuration,
                     prepared.second,
                     progress
                 )
@@ -429,24 +476,46 @@ class ProjectRepository(
                 val bytes = CloudAigc.download(url, 300_000)
                 val name = "vid-${node.id.take(6)}-${System.currentTimeMillis()}.mp4"
                 store.saveMedia(projectId, name, bytes)
+                val version = NodeAssetVersion(
+                    mediaName = name,
+                    model = videoModel,
+                    prompt = prepared.first,
+                    resolution = usedResolution,
+                    duration = usedDuration
+                )
                 updateNodeById(projectId, nodeId) {
-                    it.copy(status = NodeStatus.DONE, statusText = "已完成", mediaName = name, error = null)
+                    it.copy(
+                        status = NodeStatus.DONE, statusText = "已完成",
+                        mediaName = name, error = null,
+                        versions = it.versions + version,
+                        activeVersionId = version.id
+                    )
                 }
             }
 
             NodeType.TTS -> {
                 val text = buildPrompt(project, node)
                 if (text.isBlank()) throw IllegalArgumentException("请填写配音文本，或连接文本节点")
+                val usedVoice = node.voice.ifBlank { "longanlingxin" }
+                val usedModel = node.model.ifBlank { settings.ttsModel }
                 val (bytes, ext) = CloudAigc.tts(
-                    settings, text, node.voice.ifBlank { "longanlingxin" },
-                    node.model.ifBlank { settings.ttsModel }, progress
+                    settings, text, usedVoice, usedModel, progress
                 )
                 val name = "tts-${node.id.take(6)}-${System.currentTimeMillis()}.$ext"
                 store.saveMedia(projectId, name, bytes)
+                val version = NodeAssetVersion(
+                    mediaName = name,
+                    model = usedModel,
+                    prompt = text,
+                    voice = usedVoice,
+                    text = text
+                )
                 updateNodeById(projectId, nodeId) {
                     it.copy(
                         status = NodeStatus.DONE, statusText = "已完成",
-                        mediaName = name, text = text, error = null
+                        mediaName = name, text = text, error = null,
+                        versions = it.versions + version,
+                        activeVersionId = version.id
                     )
                 }
             }

@@ -3,6 +3,7 @@ package com.yingge.frame.ui.canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,7 +66,9 @@ fun CanvasNodeCard(
     linkMode: Boolean,
     modifier: Modifier = Modifier,
     onTap: () -> Unit,
-    onDoubleTap: () -> Unit
+    onDoubleTap: () -> Unit,
+    onPlay: () -> Unit = {},
+    onOpenVersions: () -> Unit = {}
 ) {
     val tint = node.type.tint()
     val shape = RoundedCornerShape(18.dp)
@@ -123,6 +126,23 @@ fun CanvasNodeCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (node.versions.size > 1) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Cyan.copy(alpha = 0.12f))
+                        .clickable(onClick = onOpenVersions)
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        "素材版本 ${node.versions.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Cyan,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+            }
             when (node.status) {
                 NodeStatus.RUNNING -> Box(Modifier.size(7.dp).background(Amber, CircleShape))
                 NodeStatus.DONE -> Box(Modifier.size(7.dp).background(Green, CircleShape))
@@ -152,14 +172,39 @@ fun CanvasNodeCard(
                 }
 
                 NodeType.VIDEO, NodeType.VIDEO_GEN -> {
-                    if (mediaFile != null && mediaFile.exists()) {
-                        VideoThumb(
-                            file = mediaFile,
-                            modifier = Modifier
+                    val hasVideo = (mediaFile != null && mediaFile.exists()) || !node.mediaUrl.isNullOrBlank()
+                    if (hasVideo) {
+                        Box(
+                            Modifier
                                 .fillMaxWidth()
                                 .height(112.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                        )
+                                .clickable { onPlay() }
+                        ) {
+                            if (mediaFile != null && mediaFile.exists()) {
+                                VideoThumb(file = mediaFile, modifier = Modifier.fillMaxSize())
+                            } else {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(tint.copy(alpha = 0.10f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(
+                                            Modifier
+                                                .size(34.dp)
+                                                .background(Color.Black.copy(alpha = 0.3f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Outlined.PlayArrow, "播放", tint = tint, modifier = Modifier.size(20.dp))
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text("点击播放", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         Placeholder(
                             tint = tint,
@@ -171,12 +216,14 @@ fun CanvasNodeCard(
                 }
 
                 NodeType.AUDIO, NodeType.TTS -> {
+                    val hasAudio = (mediaFile != null && mediaFile.exists()) || !node.mediaUrl.isNullOrBlank()
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .height(74.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(tint.copy(alpha = 0.07f)),
+                            .background(tint.copy(alpha = 0.07f))
+                            .clickable(enabled = hasAudio) { onPlay() },
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -193,7 +240,7 @@ fun CanvasNodeCard(
                                 )
                             }
                         }
-                        if (mediaFile != null) {
+                        if (hasAudio) {
                             Box(
                                 Modifier
                                     .align(Alignment.TopStart)
@@ -202,7 +249,7 @@ fun CanvasNodeCard(
                                     .background(Color.Black.copy(alpha = 0.35f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Outlined.PlayArrow, null, tint = tint, modifier = Modifier.size(12.dp))
+                                Icon(Icons.Outlined.PlayArrow, "播放", tint = tint, modifier = Modifier.size(12.dp))
                             }
                         }
                     }
