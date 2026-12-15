@@ -255,7 +255,7 @@ class SkillStore(private val context: Context) {
 风格默认：电影感、写实、统一色调；如用户指定风格则严格遵循。
 """.trimIndent(),
             allowedTools = listOf(
-                "get_canvas", "add_node", "connect_nodes", "run_node", "generate_image", "generate_video"
+                "get_canvas", "create_canvas", "add_node", "connect_nodes", "run_node", "generate_image", "generate_video", "add_reference_audio"
             ),
             builtin = true
         ),
@@ -271,7 +271,7 @@ prompt 要具体：主体 + 环境 + 光线 + 景别 + 质感；视频 prompt �
 如果用户要求立即执行，调用 run_node 依次运行生图与视频节点。
 """.trimIndent(),
             allowedTools = listOf(
-                "get_canvas", "add_node", "connect_nodes", "run_node", "generate_image", "generate_video"
+                "get_canvas", "create_canvas", "add_node", "connect_nodes", "run_node", "generate_image", "generate_video", "add_reference_audio"
             ),
             builtin = true
         ),
@@ -287,7 +287,7 @@ prompt 要具体：主体 + 环境 + 光线 + 景别 + 质感；视频 prompt �
 3. 再为角色创建 1–2 个表情/动作特写节点，prompt 中逐字复用外形锚点，保证一致性。
 4. 用 connect_nodes 把角色文本节点连到所有生图节点。
 """.trimIndent(),
-            allowedTools = listOf("get_canvas", "add_node", "connect_nodes", "run_node", "generate_image"),
+            allowedTools = listOf("get_canvas", "create_canvas", "add_node", "connect_nodes", "run_node", "generate_image"),
             builtin = true
         ),
         Skill(
@@ -301,7 +301,7 @@ prompt 要具体：主体 + 环境 + 光线 + 景别 + 质感；视频 prompt �
 把文案放进文本节点（type=text），再创建配音节点（type=tts）并连线；voice 默认 longanlingxin。
 结尾询问用户是否需要匹配画面节点。
 """.trimIndent(),
-            allowedTools = listOf("get_canvas", "add_node", "connect_nodes", "run_node", "generate_tts"),
+            allowedTools = listOf("get_canvas", "create_canvas", "add_node", "connect_nodes", "run_node", "generate_tts"),
             builtin = true
         ),
         Skill(
@@ -317,7 +317,7 @@ prompt 要具体：主体 + 环境 + 光线 + 景别 + 质感；视频 prompt �
 4. 明确提示用户：结构可以借鉴，画面与文案必须原创。
 """.trimIndent(),
             allowedTools = listOf(
-                "get_canvas", "add_node", "connect_nodes", "run_node", "generate_image", "generate_video"
+                "get_canvas", "create_canvas", "add_node", "connect_nodes", "run_node", "generate_image", "generate_video", "add_reference_audio"
             ),
             builtin = true
         )

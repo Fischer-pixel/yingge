@@ -280,7 +280,8 @@ object CloudAigc {
         model: String,
         messages: JSONArray,
         tools: JSONArray?,
-        thinkingLevel: String
+        thinkingLevel: String,
+        maxTokens: Int? = null
     ): JSONObject = withContext(Dispatchers.IO) {
         requireKey(settings)
         val level = thinkingLevel.lowercase()
@@ -288,6 +289,7 @@ object CloudAigc {
             .put("model", model)
             .put("messages", messages)
             .put("stream", false)
+        if (maxTokens != null && maxTokens > 0) body.put("max_tokens", maxTokens)
         if (tools != null && tools.length() > 0) {
             body.put("tools", tools)
             body.put("tool_choice", "auto")
@@ -301,9 +303,12 @@ object CloudAigc {
         try {
             postJson(settings, "${compatBase(settings.baseUrl)}/chat/completions", body, 180_000)
         } catch (e: ApiException) {
-            // 兼容不支持该参数的模型：去掉思考参数重试一次
+            // 兼容不支持该参数的模型：去掉不支持的参数重试一次
             val msg = e.message.orEmpty()
-            if (level == "off" && msg.contains("enable_thinking")) {
+            if (body.has("max_tokens") && (msg.contains("max_tokens") || msg.contains("max_completion_tokens"))) {
+                body.remove("max_tokens")
+                postJson(settings, "${compatBase(settings.baseUrl)}/chat/completions", body, 180_000)
+            } else if (level == "off" && msg.contains("enable_thinking")) {
                 body.remove("enable_thinking")
                 postJson(settings, "${compatBase(settings.baseUrl)}/chat/completions", body, 180_000)
             } else if (level != "off" && (msg.contains("reasoning_effort") || msg.contains("thinking"))) {

@@ -3,7 +3,7 @@ name: happywan-pe
 title: HappyWan PE · 提示词优化
 emoji: ✦
 description: 为 HappyWan 撰写、改写或补全可直接使用的视频提示词。支持从创意、故事、资料、分镜或图像、视频、音频参考出发，覆盖文生视频、多素材参考、长视频、关键帧、宫格、白模、音频驱动、编辑、续写、补齐及 Remix。
-allowed-tools: get_canvas, add_node, connect_nodes, run_node, generate_image, generate_video, generate_tts
+allowed-tools: get_canvas, create_canvas, add_node, connect_nodes, run_node, generate_image, generate_video, generate_tts, add_reference_audio
 ---
 
 # HappyWan PE · 视频提示词优化

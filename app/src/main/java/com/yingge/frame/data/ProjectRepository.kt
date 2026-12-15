@@ -35,6 +35,7 @@ class ProjectRepository(
     val current: StateFlow<Project?> = _current.asStateFlow()
 
     private val jobs = mutableMapOf<String, Job>()
+    private val pendingSaves = mutableMapOf<String, Project>()
     private var saveJob: Job? = null
 
     init {
@@ -46,9 +47,14 @@ class ProjectRepository(
     // ---------------- 作品 ----------------
 
     suspend fun refreshProjects() {
-        val list = store.listProjects()
-        _projects.value = list
+        saveJob?.cancel()
+        flushPendingSaves()
         val cur = _current.value
+        val list = store.listProjects().map { loaded ->
+            // 内存里可能还有比磁盘更新的状态（例如刚复位运行中节点），不要用旧磁盘数据覆盖
+            if (cur != null && cur.id == loaded.id && cur.updatedAt >= loaded.updatedAt) cur else loaded
+        }
+        _projects.value = list
         if (cur != null) {
             list.firstOrNull { it.id == cur.id }?.let { _current.value = it }
         }
@@ -63,6 +69,8 @@ class ProjectRepository(
     }
 
     suspend fun openProject(id: String) {
+        saveJob?.cancel()
+        flushPendingSaves()
         val p = store.load(id) ?: _projects.value.firstOrNull { it.id == id } ?: return
         // 上次进程被杀时残留的「运行中」状态没有任务在跑，打开时复位
         val clean = p.copy(nodes = p.nodes.map {
@@ -82,6 +90,7 @@ class ProjectRepository(
 
     suspend fun deleteProject(id: String) {
         jobs.keys.filter { it.startsWith("$id:") }.forEach { jobs.remove(it)?.cancel() }
+        pendingSaves.remove(id)
         store.delete(id)
         assets.removeProjectAssets(id)
         _projects.value = _projects.value.filterNot { it.id == id }
@@ -159,16 +168,26 @@ class ProjectRepository(
     }
 
     private fun scheduleSave(p: Project) {
+        pendingSaves[p.id] = p
         saveJob?.cancel()
         saveJob = scope.launch {
             delay(350)
-            store.save(p)
+            flushPendingSaves()
         }
+    }
+
+    private suspend fun flushPendingSaves() {
+        if (pendingSaves.isEmpty()) return
+        val batch = pendingSaves.toMap()
+        pendingSaves.clear()
+        batch.values.forEach { store.save(it) }
     }
 
     suspend fun saveNow() {
         saveJob?.cancel()
-        _current.value?.let { store.save(it) }
+        saveJob = null
+        _current.value?.let { pendingSaves[it.id] = it }
+        flushPendingSaves()
     }
 
     fun addNode(node: CanvasNode) {
@@ -209,9 +228,13 @@ class ProjectRepository(
 
     // ---------------- 会话 ----------------
 
+    private fun projectById(projectId: String): Project? =
+        _current.value?.takeIf { it.id == projectId }
+            ?: _projects.value.firstOrNull { it.id == projectId }
+
     /** 只有一轮发送成功后才落盘：没有活动会话时新建，失败则完全不留痕。 */
-    fun appendTurn(user: ChatMessage, tools: List<ChatMessage>, assistant: ChatMessage) {
-        val p = _current.value ?: return
+    fun appendTurn(projectId: String, user: ChatMessage, tools: List<ChatMessage>, assistant: ChatMessage) {
+        val p = projectById(projectId) ?: return
         val now = System.currentTimeMillis()
         val active = p.activeConversation
         if (active == null) {
@@ -223,14 +246,14 @@ class ProjectRepository(
                 updatedAt = now,
                 messages = listOf(user) + tools + assistant
             )
-            edit(p.id) {
+            edit(projectId) {
                 it.copy(
                     conversations = it.conversations + conv,
                     activeConversationId = conv.id
                 )
             }
         } else {
-            edit(p.id) { proj ->
+            edit(projectId) { proj ->
                 proj.copy(
                     conversations = proj.conversations.map { c ->
                         if (c.id == active.id) c.copy(
@@ -244,17 +267,52 @@ class ProjectRepository(
     }
 
     /** 重新生成或编辑上一条后，用新的一轮替换最后一条用户消息及其后续内容。 */
-    fun replaceLastExchange(user: ChatMessage, tools: List<ChatMessage>, assistant: ChatMessage) {
-        val p = _current.value ?: return
+    fun replaceLastExchange(projectId: String, user: ChatMessage, tools: List<ChatMessage>, assistant: ChatMessage) {
+        val p = projectById(projectId) ?: return
         val active = p.activeConversation ?: return
         val idx = active.messages.indexOfLast { it.role == "user" }
         if (idx < 0) return
         val now = System.currentTimeMillis()
         val newMessages = active.messages.take(idx) + user + tools + assistant
-        edit(p.id) { proj ->
+        edit(projectId) { proj ->
             proj.copy(conversations = proj.conversations.map { c ->
                 if (c.id == active.id) c.copy(messages = newMessages, updatedAt = now) else c
             })
+        }
+    }
+
+    /** 把源作品的对话（含聊天图片附件）复制到目标作品并设为当前对话，用于 Agent 新建画布后保持对话连续。 */
+    suspend fun copyConversationToProject(srcProjectId: String, targetProjectId: String, conversation: Conversation) {
+        if (srcProjectId == targetProjectId) return
+        val copied = withContext(Dispatchers.IO) {
+            val srcDir = store.mediaDir(srcProjectId)
+            val dstDir = store.mediaDir(targetProjectId)
+            conversation.copy(messages = conversation.messages.map { m ->
+                m.copy(attachments = m.attachments.map { att ->
+                    val src = File(srcDir, att.mediaName)
+                    if (src.exists()) runCatching { src.copyTo(File(dstDir, att.mediaName), overwrite = true) }
+                    att
+                })
+            })
+        }
+        edit(targetProjectId) { p ->
+            p.copy(
+                conversations = p.conversations.filterNot { it.id == copied.id } + copied,
+                activeConversationId = copied.id
+            )
+        }
+    }
+
+    /** 把待发送用户消息的附件复制到新画布，避免切换后聊天图片丢失。 */
+    suspend fun copyAttachmentsToProject(srcProjectId: String, targetProjectId: String, attachments: List<ChatAttachment>) {
+        if (srcProjectId == targetProjectId || attachments.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            val srcDir = store.mediaDir(srcProjectId)
+            val dstDir = store.mediaDir(targetProjectId)
+            attachments.forEach { att ->
+                val src = File(srcDir, att.mediaName)
+                if (src.exists()) runCatching { src.copyTo(File(dstDir, att.mediaName), overwrite = true) }
+            }
         }
     }
 
@@ -274,11 +332,11 @@ class ProjectRepository(
         }
     }
 
-    fun appendMessage(message: ChatMessage) {
-        val p = _current.value ?: return
+    fun appendMessage(projectId: String, message: ChatMessage) {
+        val p = projectById(projectId) ?: return
         val active = p.activeConversation ?: return
         val now = System.currentTimeMillis()
-        edit(p.id) { proj ->
+        edit(projectId) { proj ->
             proj.copy(conversations = proj.conversations.map { c ->
                 if (c.id == active.id) c.copy(
                     messages = c.messages + message,

@@ -317,7 +317,8 @@ data class Project(
             .put("nodes", n)
             .put("edges", e)
             .put("conversations", c)
-            .put("activeConversationId", activeConversationId ?: JSONObject.NULL)
+            // 空字符串表示用户主动停在「新对话」，与旧版本写入的 null（未设置）区分开
+            .put("activeConversationId", activeConversationId ?: "")
             .put("coverName", coverName ?: JSONObject.NULL)
     }
 
@@ -351,8 +352,16 @@ data class Project(
                     )
                 }
             }
-            val active = if (o.isNull("activeConversationId")) null
-            else o.optString("activeConversationId").ifEmpty { null }
+            val hasActiveKey = o.has("activeConversationId") && !o.isNull("activeConversationId")
+            val rawActive = if (hasActiveKey) o.optString("activeConversationId") else null
+            val explicitNew = hasActiveKey && rawActive.isNullOrEmpty()
+            val resolvedActive = when {
+                explicitNew -> null
+                hasActiveKey -> rawActive?.takeIf { id -> conversations.any { it.id == id } }
+                    ?: conversations.maxByOrNull { it.updatedAt }?.id
+                // 旧项目没有该字段或为 null：沿用原来的默认，打开最近一条对话
+                else -> conversations.maxByOrNull { it.updatedAt }?.id
+            }
             return Project(
                 id = o.optString("id", UUID.randomUUID().toString()),
                 name = o.optString("name", "未命名作品"),
@@ -361,8 +370,7 @@ data class Project(
                 nodes = nodes,
                 edges = edges,
                 conversations = conversations,
-                activeConversationId = active
-                    ?: conversations.maxByOrNull { it.updatedAt }?.id,
+                activeConversationId = resolvedActive,
                 coverName = if (o.isNull("coverName")) null else o.optString("coverName").ifEmpty { null }
             )
         }
@@ -422,7 +430,13 @@ data class AppSettings(
     val imageModel: String = "wan2.7-image",
     val videoModel: String = "wan3.0-video",
     val ttsModel: String = "qwen-audio-3.0-tts-plus",
-    val asrModel: String = "qwen-audio-3.0-asr-flash"
+    val asrModel: String = "qwen-audio-3.0-asr-flash",
+    /** 历史对话最多保留的消息条数，超出后较早部分自动压缩为摘要 */
+    val agentContextMessages: Int = 30,
+    /** 单次回复 max_tokens，0 表示不传、沿用模型默认上限 */
+    val agentMaxOutputTokens: Int = 0,
+    /** 单轮对话内最多执行多少轮工具调用 */
+    val agentToolRounds: Int = 64
 ) {
     val configured: Boolean get() = apiKey.isNotBlank()
 }

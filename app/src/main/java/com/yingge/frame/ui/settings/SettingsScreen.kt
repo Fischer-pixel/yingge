@@ -71,6 +71,9 @@ fun SettingsScreen(onBack: () -> Unit) {
     var form by remember { mutableStateOf(initial) }
     var showKey by remember { mutableStateOf(false) }
     var showReset by remember { mutableStateOf(false) }
+    var contextMessagesText by remember { mutableStateOf(initial.agentContextMessages.toString()) }
+    var maxOutputText by remember { mutableStateOf(initial.agentMaxOutputTokens.toString()) }
+    var toolRoundsText by remember { mutableStateOf(initial.agentToolRounds.toString()) }
 
     Column(
         Modifier
@@ -223,6 +226,59 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+            SectionHeader("Agent 上下文", "超出保留条数后较早对话会自动压缩成摘要；0 表示不限制输出长度")
+            GlassCard(corner = 18.dp) {
+                Column(Modifier.padding(14.dp)) {
+                    YinggeTextField(
+                        value = contextMessagesText,
+                        onValueChange = { raw ->
+                            contextMessagesText = raw.filter { it.isDigit() }.take(3)
+                        },
+                        label = "上下文保留消息数（4–200）",
+                        placeholder = "30",
+                        singleLine = true
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "应用只把最近 N 条历史原文发给模型；更早的对话会先压缩成摘要，避免上下文无限增长。模型原生上下文窗口由所选模型决定。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    YinggeTextField(
+                        value = maxOutputText,
+                        onValueChange = { raw ->
+                            maxOutputText = raw.filter { it.isDigit() }.take(6)
+                        },
+                        label = "最长输出 tokens（max_tokens，0 = 模型默认）",
+                        placeholder = "0",
+                        singleLine = true
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "大于 0 时随请求发送 max_tokens；0 时不传该参数，沿用模型自身的默认输出上限。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    YinggeTextField(
+                        value = toolRoundsText,
+                        onValueChange = { raw ->
+                            toolRoundsText = raw.filter { it.isDigit() }.take(3)
+                        },
+                        label = "工具调用最大轮数（1–200）",
+                        placeholder = "64",
+                        singleLine = true
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "单轮对话内模型最多连续调用工具的轮数；上下文压缩与单轮工具结果裁剪会自动控制长度。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary
+                    )
+                }
+            }
+
             SectionHeader("关于")
             GlassCard(corner = 18.dp) {
                 Column(Modifier.padding(14.dp)) {
@@ -264,7 +320,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                     showReset = true
                 }
                 NeonButton("保存设置", modifier = Modifier.weight(1.2f)) {
-                    app.settings.save(form)
+                    val saved = form.copy(
+                        agentContextMessages = contextMessagesText.toIntOrNull()?.coerceIn(4, 200) ?: 30,
+                        agentMaxOutputTokens = maxOutputText.toIntOrNull()?.coerceIn(0, 64_000) ?: 0,
+                        agentToolRounds = toolRoundsText.toIntOrNull()?.coerceIn(1, 200) ?: 64
+                    )
+                    app.settings.save(saved)
+                    form = saved
+                    contextMessagesText = saved.agentContextMessages.toString()
+                    maxOutputText = saved.agentMaxOutputTokens.toString()
+                    toolRoundsText = saved.agentToolRounds.toString()
                     Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -283,6 +348,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                     showReset = false
                     app.settings.resetToBuild()
                     form = app.settings.value
+                    contextMessagesText = form.agentContextMessages.toString()
+                    maxOutputText = form.agentMaxOutputTokens.toString()
+                    toolRoundsText = form.agentToolRounds.toString()
                     Toast.makeText(context, "已恢复", Toast.LENGTH_SHORT).show()
                 }) { Text("恢复", color = Pink) }
             },

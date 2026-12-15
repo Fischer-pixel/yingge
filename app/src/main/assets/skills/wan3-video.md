@@ -3,7 +3,7 @@ name: wan3-video-guide
 title: Wan3.0 视频经验 · 社区浓缩版
 emoji: ◉
 description: 把社区里反复验证的 Wan3.0 视频提示词、参考素材、镜头节奏和避坑经验，压缩成 Agent 可直接执行的规则。
-allowed-tools: get_canvas, add_node, connect_nodes, run_node, generate_image, generate_video, generate_tts
+allowed-tools: get_canvas, create_canvas, add_node, connect_nodes, run_node, generate_image, generate_video, generate_tts, add_reference_audio
 ---
 
 # Wan3.0 视频经验 · 社区浓缩版
