@@ -151,7 +151,7 @@ fun ToolsScreen(onOpenCanvas: () -> Unit) {
             Column {
                 Text("原子工具", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                 Text(
-                    "单点生成，产物自动存本地，也能加入画布",
+                    "单点生成，产物自动进入资产库，也能加入画布",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextTertiary
                 )

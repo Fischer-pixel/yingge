@@ -637,7 +637,16 @@ fun CanvasScreen(onBack: () -> Unit) {
                         audioTargetId = editing.id
                         audioLauncher.launch("audio/*")
                     },
-                    onSelectVersion = { vid -> app.repo.selectVersion(editing.id, vid) }
+                    onSelectVersion = { vid -> app.repo.selectVersion(editing.id, vid) },
+                    onSaveAsset = { updated ->
+                        app.repo.updateNode(updated)
+                        val ok = app.repo.saveNodeToLibrary(updated.id)
+                        Toast.makeText(
+                            context,
+                            if (ok) "已存入资产库" else "当前节点还没有可保存的内容",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 )
             }
         }

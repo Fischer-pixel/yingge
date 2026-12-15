@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -40,6 +41,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.yingge.frame.FrameApp
 import com.yingge.frame.ui.agent.AgentScreen
+import com.yingge.frame.ui.assets.AssetLibraryScreen
 import com.yingge.frame.ui.canvas.CanvasScreen
 import com.yingge.frame.ui.components.AppBackground
 import com.yingge.frame.ui.home.HomeScreen
@@ -60,6 +62,7 @@ data class NavItem(val route: String, val label: String, val icon: ImageVector)
 val navItems = listOf(
     NavItem("home", "首页", Icons.Filled.Home),
     NavItem("canvas", "画布", Icons.Outlined.GridView),
+    NavItem("assets", "资产", Icons.Outlined.PermMedia),
     NavItem("agent", "Agent", Icons.Outlined.ChatBubbleOutline),
     NavItem("tools", "工具", Icons.Outlined.AutoAwesome)
 )
@@ -72,7 +75,7 @@ fun AppRoot() {
     val scope = rememberCoroutineScope()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "home"
-    val showBar = route in setOf("home", "agent", "tools")
+    val showBar = route in setOf("home", "assets", "agent", "tools")
 
     AppBackground {
         Scaffold(
@@ -117,6 +120,11 @@ fun AppRoot() {
                 }
                 composable("canvas") {
                     CanvasScreen(onBack = { nav.popBackStack() })
+                }
+                composable("assets") {
+                    AssetLibraryScreen(
+                        onOpenCanvas = { nav.navigate("canvas") }
+                    )
                 }
                 composable("agent") {
                     AgentScreen(

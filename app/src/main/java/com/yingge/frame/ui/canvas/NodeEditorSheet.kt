@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Upload
@@ -100,7 +101,8 @@ fun NodeEditorSheet(
     onStop: () -> Unit,
     onDelete: () -> Unit,
     onPickAudio: () -> Unit,
-    onSelectVersion: (String) -> Unit = {}
+    onSelectVersion: (String) -> Unit = {},
+    onSaveAsset: (CanvasNode) -> Unit = {}
 ) {
     val app = LocalContext.current.applicationContext as FrameApp
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -191,6 +193,12 @@ fun NodeEditorSheet(
                         minLines = 6,
                         maxLines = 14
                     )
+                    Spacer(Modifier.height(10.dp))
+                    GhostButton(
+                        "存入资产库",
+                        icon = Icons.Outlined.BookmarkAdd,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { onSaveAsset(build()) }
                 }
 
                 NodeType.IMAGE_GEN, NodeType.VIDEO_GEN -> {
@@ -347,6 +355,12 @@ fun NodeEditorSheet(
                         androidx.compose.foundation.text.selection.SelectionContainer {
                             Text(node.text, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
                         }
+                        Spacer(Modifier.height(10.dp))
+                        GhostButton(
+                            "把转写存入资产库",
+                            icon = Icons.Outlined.BookmarkAdd,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { onSaveAsset(build()) }
                     }
                 }
 
@@ -462,6 +476,30 @@ fun NodeEditorSheet(
                             file = mediaFile,
                             modifier = Modifier.fillMaxWidth().height(200.dp)
                         )
+                    }
+                }
+            }
+
+            val canSaveAsset = mediaFile?.exists() == true ||
+                mediaUrl.isNotBlank() ||
+                selectedVersion?.mediaUrl?.isNotBlank() == true
+            if (canSaveAsset) {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "当前素材可复用到其他作品",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { onSaveAsset(build()) }) {
+                        Icon(
+                            Icons.Outlined.BookmarkAdd,
+                            null,
+                            tint = Violet,
+                            modifier = Modifier.height(16.dp)
+                        )
+                        Text("存入资产库", color = Violet, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
