@@ -5,11 +5,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +69,7 @@ val navItems = listOf(
     NavItem("tools", "工具", Icons.Outlined.AutoAwesome)
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppRoot() {
     val nav = rememberNavController()
@@ -76,13 +79,16 @@ fun AppRoot() {
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "home"
     val showBar = route in setOf("home", "assets", "agent", "tools")
+    val imeVisible = WindowInsets.isImeVisible
+    // 键盘弹出时底部栏被键盘盖住，不再给内容区预留底部栏高度，否则输入框和键盘之间会空一截
+    val showBottomBar = showBar && !imeVisible
 
     AppBackground {
         Scaffold(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                if (showBar) {
+                if (showBottomBar) {
                     BottomBar(route = route) { item ->
                         if (item.route == "canvas") {
                             scope.launch {
