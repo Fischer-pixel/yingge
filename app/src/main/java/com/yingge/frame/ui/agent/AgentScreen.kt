@@ -1,6 +1,9 @@
 package com.yingge.frame.ui.agent
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.text.format.DateUtils
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,8 +28,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,9 +41,12 @@ import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Warning
@@ -112,11 +120,16 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
     val skillId by vm.skillId.collectAsStateWithLifecycle()
     val pending by vm.attachments.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
+    val pendingUser by vm.pendingUser.collectAsStateWithLifecycle()
+    val editingLast by vm.editingLast.collectAsStateWithLifecycle()
+    val editText by vm.editText.collectAsStateWithLifecycle()
     var input by rememberSaveable { mutableStateOf("") }
     var showDelete by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val messages = project?.messages ?: emptyList()
+    val lastUserIndex = messages.indexOfLast { it.role == "user" }
+    val lastAssistantIndex = messages.indexOfLast { it.role == "assistant" }
     val conversations = project?.conversations?.sortedByDescending { it.updatedAt } ?: emptyList()
     val installed = skills.filter { it.installed }
     val selectedSkill = installed.firstOrNull { it.id == skillId }
@@ -125,9 +138,16 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
         ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) vm.attachImage(uri) }
 
-    LaunchedEffect(messages.size, running, error) {
-        val total = messages.size + (if (running) 1 else 0) + (if (error != null) 1 else 0)
+    LaunchedEffect(messages.size, pendingUser, running, error) {
+        val total = messages.size + (if (pendingUser != null) 1 else 0) +
+            (if (running) 1 else 0) + (if (error != null) 1 else 0)
         if (total > 0) listState.animateScrollToItem(total - 1)
+    }
+    LaunchedEffect(editText) {
+        editText?.let {
+            input = it
+            vm.consumeEditText()
+        }
     }
     LaunchedEffect(skills) {
         if (skillId != null && skills.none { it.id == skillId && it.installed }) vm.selectSkill(null)
@@ -220,8 +240,23 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                         )
                     }
                 }
-                items(messages, key = { it.id }) { msg ->
-                    MessageBubble(msg, project?.id.orEmpty())
+                itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
+                    MessageBubble(
+                        message = msg,
+                        projectId = project?.id.orEmpty(),
+                        isLatestAssistant = index == lastAssistantIndex && lastUserIndex >= 0 && !running,
+                        onRegenerate = vm::regenerate,
+                        onEditPrevious = vm::beginEditLast
+                    )
+                }
+                pendingUser?.let { pendingMsg ->
+                    item(key = "pending-${pendingMsg.id}") {
+                        MessageBubble(
+                            message = pendingMsg,
+                            projectId = project?.id.orEmpty(),
+                            isPending = true
+                        )
+                    }
                 }
                 if (error != null) {
                     item {
@@ -256,6 +291,34 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                     attachments = pending,
                     onRemove = vm::removeAttachment
                 )
+            }
+
+            if (editingLast) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Edit, null, tint = Cyan, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "正在编辑上一条消息，发送后替换原来的问答",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Cyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "取消",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        modifier = Modifier.clickable {
+                            input = ""
+                            vm.cancelEditLast()
+                        }
+                    )
+                }
             }
 
             Row(
@@ -708,9 +771,21 @@ private fun AttachmentStrip(
 }
 
 @Composable
-private fun MessageBubble(message: ChatMessage, projectId: String) {
+private fun MessageBubble(
+    message: ChatMessage,
+    projectId: String,
+    isPending: Boolean = false,
+    isLatestAssistant: Boolean = false,
+    onRegenerate: (() -> Unit)? = null,
+    onEditPrevious: (() -> Unit)? = null
+) {
     val context = LocalContext.current
     val app = context.applicationContext as FrameApp
+    fun copyText() {
+        val cm = context.getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("影格对话", message.content))
+        Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+    }
     when (message.role) {
         "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Column(
@@ -744,7 +819,23 @@ private fun MessageBubble(message: ChatMessage, projectId: String) {
                             .background(Brush.linearGradient(listOf(VioletDeep, Color(0xFF4C2BB8))))
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Text(message.content, style = MaterialTheme.typography.bodyLarge, color = Color.White)
+                        SelectionContainer {
+                            Text(message.content, style = MaterialTheme.typography.bodyLarge, color = Color.White)
+                        }
+                    }
+                    Row(
+                        Modifier.padding(top = 2.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isPending) {
+                            Text(
+                                "发送中…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextTertiary,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            )
+                        }
+                        MessageAction(Icons.Outlined.ContentCopy, "复制消息", ::copyText)
                     }
                 }
             }
@@ -781,17 +872,50 @@ private fun MessageBubble(message: ChatMessage, projectId: String) {
         else -> Row(Modifier.fillMaxWidth()) {
             AssistantAvatar()
             Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth(0.9f)
-                    .clip(RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp))
-                    .background(Surface1)
-                    .border(1.dp, Stroke.copy(alpha = 0.7f), RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                MarkdownText(message.content, color = TextPrimary)
+            Column(Modifier.fillMaxWidth(0.9f)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp))
+                        .background(Surface1)
+                        .border(1.dp, Stroke.copy(alpha = 0.7f), RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    SelectionContainer {
+                        MarkdownText(message.content, color = TextPrimary)
+                    }
+                }
+                Row(
+                    Modifier.padding(top = 2.dp, start = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (message.content.isNotBlank()) {
+                        MessageAction(Icons.Outlined.ContentCopy, "复制回复", ::copyText)
+                    }
+                    if (isLatestAssistant && !isPending) {
+                        MessageAction(Icons.Outlined.Refresh, "重新生成") { onRegenerate?.invoke() }
+                        MessageAction(Icons.Outlined.Edit, "编辑上一条") { onEditPrevious?.invoke() }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun MessageAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    desc: String,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, desc, tint = TextTertiary, modifier = Modifier.size(15.dp))
     }
 }
 

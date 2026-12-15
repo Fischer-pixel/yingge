@@ -10,6 +10,7 @@ import com.yingge.frame.data.ProjectRepository
 import com.yingge.frame.data.SettingsStore
 import com.yingge.frame.data.Skill
 import com.yingge.frame.data.SkillStore
+import com.yingge.frame.data.videoMaxDuration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -153,6 +154,8 @@ class AgentEngine(
                 appendLine(
                     "- id=${n.id} 类型=${n.type.name} 标题=${n.title.ifBlank { "未命名" }} " +
                         "位置=(${n.x.toInt()},${n.y.toInt()}) 状态=${n.status.name} " +
+                        "模型=${n.model.ifBlank { "默认" }} 尺寸=${n.size} 分辨率=${n.resolution} " +
+                        "时长=${n.duration}s 音色=${n.voice} 版本数=${n.versions.size} " +
                         "prompt=${n.prompt.take(80).replace("\n", " ")} 文本=${n.text.take(60).replace("\n", " ")}"
                 )
             }
@@ -167,6 +170,7 @@ class AgentEngine(
             appendLine("回答简洁、具体，不要编造已经完成的结果；执行中的生成任务要告诉用户在画布等待。")
             appendLine("你会收到当前会话的历史消息与用户上传的图片，请结合上下文连续工作，不要重复询问已经回答过的信息。")
             appendLine("视频节点提示词可以用 @图1 / @视频1 / @音频1 或 @节点标题 引用已连线的参考素材。")
+            appendLine("画布参数：生图支持 size（如 1024*1024、1280*720、720*1280）；生视频支持 resolution（480P/720P/1080P）与 duration（整数秒：wan3.0-video 2–30，happywan 2–45）；add_node / update_node / generate_image / generate_video / generate_tts 可用 model 覆盖默认模型。修改已有节点参数用 update_node。")
             appendLine("已安装技能：$skillNames")
             if (skill != null) {
                 appendLine("---- 当前技能：${skill.name} ----")
@@ -194,11 +198,33 @@ class AgentEngine(
                             .put("type", JSONObject().put("type", "string")
                                 .put("enum", JSONArray(listOf("text", "image_gen", "video_gen", "tts", "stt"))))
                             .put("title", JSONObject().put("type", "string"))
-                            .put("prompt", JSONObject().put("type", "string").put("description", "画面描述 / 文本内容 / 配音文本"))
+                            .put("prompt", JSONObject().put("type", "string").put("description", "画面描述 / 视频提示词 / 文本内容 / 配音文本"))
                             .put("x", JSONObject().put("type", "number"))
                             .put("y", JSONObject().put("type", "number"))
+                            .put("size", JSONObject().put("type", "string").put("description", "生图尺寸，如 1024*1024、1280*720、720*1280"))
+                            .put("resolution", JSONObject().put("type", "string").put("enum", JSONArray(listOf("480P", "720P", "1080P"))).put("description", "生视频分辨率"))
+                            .put("duration", JSONObject().put("type", "integer").put("description", "生视频时长（秒），模型支持范围内的任意整数：wan3.0-video 2–30，happywan 2–45"))
+                            .put("model", JSONObject().put("type", "string").put("description", "覆盖默认模型，如 wan2.7-image / wan3.0-video / happywan"))
+                            .put("voice", JSONObject().put("type", "string").put("description", "配音音色，如 longanlingxin / longanlufeng"))
                     )
                     .put("required", JSONArray(listOf("type")))
+            ),
+            tool(
+                "update_node", "修改已有节点的标题、提示词、模型、尺寸、分辨率、时长、音色等参数，不执行节点。",
+                JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties", JSONObject()
+                            .put("node_id", JSONObject().put("type", "string").put("description", "要修改的节点 id"))
+                            .put("title", JSONObject().put("type", "string"))
+                            .put("prompt", JSONObject().put("type", "string"))
+                            .put("model", JSONObject().put("type", "string"))
+                            .put("size", JSONObject().put("type", "string").put("description", "生图尺寸，如 1024*1024、1280*720、720*1280"))
+                            .put("resolution", JSONObject().put("type", "string").put("enum", JSONArray(listOf("480P", "720P", "1080P"))))
+                            .put("duration", JSONObject().put("type", "integer").put("description", "生视频时长（秒），模型支持范围内的任意整数：wan3.0-video 2–30，happywan 2–45"))
+                            .put("voice", JSONObject().put("type", "string"))
+                    )
+                    .put("required", JSONArray(listOf("node_id")))
             ),
             tool(
                 "connect_nodes", "把两个节点连接起来，数据从 from 流向 to。",
@@ -228,7 +254,8 @@ class AgentEngine(
                         "properties", JSONObject()
                             .put("prompt", JSONObject().put("type", "string"))
                             .put("title", JSONObject().put("type", "string"))
-                            .put("size", JSONObject().put("type", "string").put("description", "如 1024*1024 / 720*1280"))
+                            .put("size", JSONObject().put("type", "string").put("description", "生图尺寸，如 1024*1024 / 1280*720 / 720*1280"))
+                            .put("model", JSONObject().put("type", "string").put("description", "可选生图模型：wan2.7-image / wan2.7-image-pro / qwen-image-3.0-pro"))
                     )
                     .put("required", JSONArray(listOf("prompt")))
             ),
@@ -241,7 +268,9 @@ class AgentEngine(
                             .put("prompt", JSONObject().put("type", "string"))
                             .put("title", JSONObject().put("type", "string"))
                             .put("first_frame_node_id", JSONObject().put("type", "string"))
-                            .put("duration", JSONObject().put("type", "integer"))
+                            .put("resolution", JSONObject().put("type", "string").put("enum", JSONArray(listOf("480P", "720P", "1080P"))).put("description", "分辨率，默认 720P"))
+                            .put("duration", JSONObject().put("type", "integer").put("description", "时长（秒），模型支持范围内的任意整数：wan3.0-video 2–30，happywan 2–45"))
+                            .put("model", JSONObject().put("type", "string").put("description", "可选视频模型：wan3.0-video / happywan"))
                     )
                     .put("required", JSONArray(listOf("prompt")))
             ),
@@ -253,6 +282,7 @@ class AgentEngine(
                         "properties", JSONObject()
                             .put("text", JSONObject().put("type", "string"))
                             .put("voice", JSONObject().put("type", "string"))
+                            .put("model", JSONObject().put("type", "string").put("description", "可选 TTS 模型"))
                             .put("title", JSONObject().put("type", "string"))
                     )
                     .put("required", JSONArray(listOf("text")))
@@ -260,7 +290,9 @@ class AgentEngine(
         )
         val allowed = skill?.allowedTools?.takeIf { it.isNotEmpty() }?.toSet()
             ?: return all
-        return all.filter { it.first in allowed || it.first == "get_canvas" }
+        return all.filter {
+            it.first in allowed || it.first == "get_canvas" || it.first == "update_node"
+        }
     }
 
     private fun tool(name: String, description: String, parameters: JSONObject): Pair<String, JSONObject> =
@@ -289,6 +321,12 @@ class AgentEngine(
                             .put("x", n.x)
                             .put("y", n.y)
                             .put("status", n.status.name)
+                            .put("model", n.model)
+                            .put("size", n.size)
+                            .put("resolution", n.resolution)
+                            .put("duration", n.duration)
+                            .put("voice", n.voice)
+                            .put("versions", n.versions.size)
                             .put("prompt", n.prompt.take(160))
                             .put("text", n.text.take(160))
                     )
@@ -307,10 +345,43 @@ class AgentEngine(
                     x = args.optDouble("x", pos.first.toDouble()).toFloat(),
                     y = args.optDouble("y", pos.second.toDouble()).toFloat(),
                     title = args.optString("title", defaultTitle(type)),
-                    prompt = args.optString("prompt")
+                    prompt = args.optString("prompt"),
+                    model = args.optString("model").trim(),
+                    size = args.optString("size").trim().ifBlank { "1024*1024" },
+                    resolution = normalizeResolution(args.optString("resolution")),
+                    duration = args.optInt("duration", 5).coerceIn(2, 45),
+                    voice = args.optString("voice").trim().ifBlank { "longanlingxin" }
                 )
                 repo.addNode(node)
                 ok("已创建节点", "node_id" to node.id)
+            }
+
+            "update_node" -> {
+                val id = args.optString("node_id")
+                val node = repo.nodeById(id) ?: return err("节点不存在")
+                val effectiveModel = if (args.has("model")) args.optString("model").trim()
+                else node.model.ifBlank { settingsStore.value.videoModel }
+                var updated = node
+                if (args.has("title")) updated = updated.copy(title = args.optString("title"))
+                if (args.has("prompt")) updated = updated.copy(prompt = args.optString("prompt"))
+                if (args.has("model")) updated = updated.copy(model = args.optString("model").trim())
+                if (args.has("size") && args.optString("size").isNotBlank()) {
+                    updated = updated.copy(size = args.optString("size").trim())
+                }
+                if (args.has("resolution")) {
+                    updated = updated.copy(resolution = normalizeResolution(args.optString("resolution")))
+                }
+                if (args.has("duration")) {
+                    updated = updated.copy(duration = args.optInt("duration", node.duration).coerceIn(2, videoMaxDuration(effectiveModel)))
+                }
+                if (args.has("voice") && args.optString("voice").isNotBlank()) {
+                    updated = updated.copy(voice = args.optString("voice").trim())
+                }
+                repo.updateNode(updated)
+                ok(
+                    "节点参数已更新", "node_id" to updated.id,
+                    "resolution" to updated.resolution, "duration" to updated.duration
+                )
             }
 
             "connect_nodes" -> {
@@ -338,31 +409,41 @@ class AgentEngine(
                     y = pos.second,
                     title = args.optString("title", "AI 画面"),
                     prompt = prompt,
-                    size = args.optString("size", "1024*1024")
+                    size = args.optString("size").trim().ifBlank { "1024*1024" },
+                    model = args.optString("model").trim()
                 )
                 repo.addNode(node)
                 repo.runNode(node.id)
-                ok("生图已开始", "node_id" to node.id)
+                ok("生图已开始", "node_id" to node.id, "size" to node.size)
             }
 
             "generate_video" -> {
                 val prompt = args.optString("prompt")
                 if (prompt.isBlank()) return err("prompt 不能为空")
                 val pos = nextPosition(project.nodes)
+                val model = args.optString("model").trim()
+                val effectiveModel = model.ifBlank { settingsStore.value.videoModel }
+                val resolution = normalizeResolution(args.optString("resolution"))
+                val duration = args.optInt("duration", 5).coerceIn(2, videoMaxDuration(effectiveModel))
                 val node = CanvasNode(
                     type = NodeType.VIDEO_GEN,
                     x = pos.first,
                     y = pos.second,
                     title = args.optString("title", "AI 视频"),
                     prompt = prompt,
-                    duration = args.optInt("duration", 5)
+                    model = model,
+                    resolution = resolution,
+                    duration = duration
                 )
                 repo.addNode(node)
                 args.optString("first_frame_node_id").takeIf { it.isNotBlank() }?.let { src ->
                     repo.connect(src, node.id)
                 }
                 repo.runNode(node.id)
-                ok("生视频已开始", "node_id" to node.id)
+                ok(
+                    "生视频已开始", "node_id" to node.id,
+                    "resolution" to resolution, "duration" to duration
+                )
             }
 
             "generate_tts" -> {
@@ -375,7 +456,8 @@ class AgentEngine(
                     y = pos.second,
                     title = args.optString("title", "AI 配音"),
                     prompt = text,
-                    voice = args.optString("voice", "longanlingxin")
+                    model = args.optString("model").trim(),
+                    voice = args.optString("voice").trim().ifBlank { "longanlingxin" }
                 )
                 repo.addNode(node)
                 repo.runNode(node.id)
@@ -384,6 +466,11 @@ class AgentEngine(
 
             else -> err("未知工具")
         }
+    }
+
+    private fun normalizeResolution(raw: String): String {
+        val r = raw.trim().uppercase()
+        return if (r in setOf("480P", "720P", "1080P")) r else "720P"
     }
 
     private fun parseType(raw: String): NodeType = when (raw.lowercase()) {
