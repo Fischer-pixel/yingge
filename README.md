@@ -29,7 +29,8 @@
 | Agent | OpenAI 兼容 `chat/completions` + function calling，最多 24 轮工具循环；支持 15 个可切换模型、5 档思考强度、图片上传、Markdown 渲染；工具可读写尺寸、分辨率、时长、模型、音色等画布参数 |
 | 对话 | 发送后立即显示用户消息（成功前不落盘）；多轮记忆；可查看、切换、删除历史对话；消息气泡下方支持复制、重新生成与编辑上一条，正文支持长按选择部分文字 |
 | 技能 | 内置 HappyWan PE、Wan3.0 社区经验、短剧分镜师、分镜转视频、角色设定师、口播编导、爆款复刻；支持导入/下载 `.md` 与 JSON |
-| 原子工具 | 独立生图 / 生视频 / 配音 / 转写页面，产物自动存本地，可一键加入画布 |
+| 原子工具 | 独立生图 / 生视频 / 配音 / 转写页面，产物自动存本地并自动进入资产库，可一键加入画布 |
+| 资产库 | 底部「资产」Tab 全局汇总工具产物、画布生成版本、文本和本地导入；按图片 / 视频 / 音频 / 文本筛选，支持搜索、收藏、重命名、删除；可一键插入任意作品画布，内置 7 个官方音色 |
 | 本地优先 | 项目 JSON + 私有目录素材；可导出项目 JSON（不含媒体文件） |
 | 语音兜底 | 云端不可用时，可用系统 TTS 朗读、系统听写转文字 |
 
@@ -112,6 +113,9 @@ allowed-tools: get_canvas, add_node, connect_nodes, run_node, generate_image, ge
 ## 数据与隐私
 
 - 作品、素材、技能、聊天记录：`filesDir/yingge/`（应用私有目录，卸载即删）
+- 资产库索引：`filesDir/yingge/assets/index.json`；导入/工具产物文件在 `filesDir/yingge/library/`
+- 资产收录规则：工具产物自动入库；画布生成版本自动登记但只引用作品原文件，不重复占空间；节点里点「存入资产库」或「把转写存入资产库」会复制一份，删除来源作品后仍保留
+- 从资产库插入素材到其他作品时会复制一份到目标作品；删除资产库里的引用条目不会删除来源作品原素材
 - API Key：构建期注入 `BuildConfig`，应用内覆盖值存在本机 `SharedPreferences`
 - `.env`、`local.properties`、签名文件均在 `.gitignore` 中
 - 云端请求只发生在本机主动触发生成 / 识别 / Agent 对话时
@@ -131,6 +135,7 @@ Kotlin 1.9.24 · Jetpack Compose (BOM 2024.10) · Material 3 · Navigation Compo
 - Agent 工具实测：`get_canvas` 读取分辨率/时长等参数，`update_node` 成功把视频节点改为 1080P、7 秒且未触发执行
 - 技能实测：HappyWan PE / Wan3.0 内置技能安装、卸载、重启后状态保持，`SKILL.md` 格式说明与 `.md` 导出入口
 - 参考资产实测：音频节点连线到生视频节点后出现 `@音频1` 插入 chip，点击写入提示词
+- 资产库实测：首次启用自动补录已有作品版本、文本和工具产物；图片 / 视频 / 音频 / 文本筛选、搜索、收藏、重命名、删除；节点「存入资产库」复制副本并写入索引；资产跨作品加入画布、内置音色加入为音频节点；本地导入图片入库
 - 应用内真实调用：生图落盘（2.3MB）、配音落盘（75KB mp3）
 - 接口直连验证：生图 200、TTS 200、STT 200（TTS 音频回灌识别）、Agent function calling 正常返回 `tool_calls`
 - 视频接口未跑付费任务；调用路径沿用同机 前作已验证的 `wan3.0-video` / `happywan` 实现
@@ -140,9 +145,9 @@ Kotlin 1.9.24 · Jetpack Compose (BOM 2024.10) · Material 3 · Navigation Compo
 ```
 app/src/main/java/com/yingge/frame/
 ├── cloud/CloudAigc.kt        # 生图 / 视频 / TTS / STT / LLM
-├── data/                     # 模型、存储、仓库、技能
+├── data/                     # 模型、存储、资产库、仓库、技能
 ├── agent/AgentEngine.kt      # function calling 编排循环
-└── ui/                       # 首页 / 画布 / Agent / 工具 / 技能 / 设置
+└── ui/                       # 首页 / 画布 / 资产 / Agent / 工具 / 技能 / 设置
 ```
 
 ## License
