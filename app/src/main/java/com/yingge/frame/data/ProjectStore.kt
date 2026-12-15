@@ -15,11 +15,14 @@ class ProjectStore(context: Context) {
     private val projectsDir = File(root, "projects")
     private val mediaRoot = File(root, "media")
     private val libraryDir = File(root, "library")
+    private val assetsDir = File(root, "assets")
+    private val assetIndexFile = File(assetsDir, "index.json")
 
     init {
         projectsDir.mkdirs()
         mediaRoot.mkdirs()
         libraryDir.mkdirs()
+        assetsDir.mkdirs()
     }
 
     fun projectFile(id: String) = File(projectsDir, "$id.json")
@@ -33,6 +36,18 @@ class ProjectStore(context: Context) {
 
     fun libraryFiles(): List<File> =
         libraryDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+    fun deleteLibraryFile(name: String): Boolean = File(libraryDir, name).delete()
+
+    suspend fun readAssetIndex(): String? = withContext(Dispatchers.IO) {
+        assetIndexFile.takeIf { it.exists() }?.readText()
+    }
+
+    suspend fun writeAssetIndex(text: String) = withContext(Dispatchers.IO) {
+        val tmp = File(assetsDir, "index.tmp")
+        tmp.writeText(text)
+        tmp.renameTo(assetIndexFile)
+    }
 
     suspend fun listProjects(): List<Project> = withContext(Dispatchers.IO) {
         projectsDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }

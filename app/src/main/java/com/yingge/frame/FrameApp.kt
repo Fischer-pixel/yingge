@@ -1,6 +1,7 @@
 package com.yingge.frame
 
 import android.app.Application
+import com.yingge.frame.data.AssetRepository
 import com.yingge.frame.data.ProjectRepository
 import com.yingge.frame.data.ProjectStore
 import com.yingge.frame.data.SettingsStore
@@ -17,6 +18,8 @@ class FrameApp : Application() {
         private set
     lateinit var skills: SkillStore
         private set
+    lateinit var assets: AssetRepository
+        private set
     lateinit var repo: ProjectRepository
         private set
 
@@ -27,6 +30,7 @@ class FrameApp : Application() {
         settings = SettingsStore(this)
         store = ProjectStore(this)
         skills = SkillStore(this)
-        repo = ProjectRepository(this, store, settings, appScope)
+        assets = AssetRepository(store, appScope)
+        repo = ProjectRepository(this, store, settings, appScope, assets)
     }
 }

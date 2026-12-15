@@ -6,12 +6,14 @@ import android.net.Uri
 import com.yingge.frame.cloud.CloudAigc
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -22,7 +24,8 @@ class ProjectRepository(
     private val context: Context,
     private val store: ProjectStore,
     private val settingsStore: SettingsStore,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val assets: AssetRepository
 ) {
 
     private val _projects = MutableStateFlow<List<Project>>(emptyList())
@@ -80,6 +83,7 @@ class ProjectRepository(
     suspend fun deleteProject(id: String) {
         jobs.keys.filter { it.startsWith("$id:") }.forEach { jobs.remove(it)?.cancel() }
         store.delete(id)
+        assets.removeProjectAssets(id)
         _projects.value = _projects.value.filterNot { it.id == id }
         if (_current.value?.id == id) _current.value = null
     }
@@ -327,10 +331,11 @@ class ProjectRepository(
         val name = "${UUID.randomUUID().toString().take(8)}-${file.name}"
         val target = File(store.mediaDir(p.id), name)
         runCatching { file.copyTo(target, overwrite = true) }
+        val (x, y) = nextNodePosition(p.nodes)
         val node = CanvasNode(
             type = type,
-            x = 80f + (p.nodes.size % 3) * 260f,
-            y = 120f + (p.nodes.size / 3) * 200f,
+            x = x,
+            y = y,
             title = file.nameWithoutExtension,
             mediaName = if (target.exists()) name else null
         )
@@ -338,17 +343,123 @@ class ProjectRepository(
         return node
     }
 
+    /** 从全局资产库插入素材到当前画布；跨作品素材会复制一份到当前作品。 */
+    suspend fun addAssetToCurrentCanvas(item: AssetItem): CanvasNode? {
+        val p = _current.value ?: return null
+        val type = item.kind.nodeType
+        var mediaName: String? = null
+        var mediaUrl: String? = item.mediaUrl?.takeIf { it.isNotBlank() }
+
+        if (item.storage == "project" && item.projectId == p.id && item.fileName != null) {
+            if (store.mediaFile(p.id, item.fileName)?.exists() == true) mediaName = item.fileName
+        }
+        if (mediaName == null && !item.fileName.isNullOrBlank()) {
+            val src = item.resolveFile(store)
+            if (src != null) {
+                val targetName = withContext(Dispatchers.IO) {
+                    val name = "${UUID.randomUUID().toString().take(8)}-${src.name}"
+                    runCatching {
+                        src.copyTo(File(store.mediaDir(p.id), name), overwrite = true)
+                        name
+                    }.getOrNull()
+                }
+                if (targetName != null) {
+                    mediaName = targetName
+                    mediaUrl = null
+                }
+            }
+        }
+        if (mediaName == null && mediaUrl.isNullOrBlank() && item.text.isBlank()) return null
+
+        val hasMedia = mediaName != null || !mediaUrl.isNullOrBlank()
+        val version = NodeAssetVersion(
+            mediaName = mediaName,
+            mediaUrl = mediaUrl,
+            model = item.model,
+            prompt = item.prompt,
+            size = item.size,
+            resolution = item.resolution,
+            duration = item.duration,
+            voice = item.voice,
+            text = item.text
+        )
+        val (x, y) = nextNodePosition(p.nodes)
+        val node = CanvasNode(
+            type = type,
+            x = x,
+            y = y,
+            title = item.name,
+            prompt = if (type == NodeType.TEXT) "" else item.prompt,
+            text = item.text,
+            mediaName = mediaName,
+            mediaUrl = mediaUrl,
+            status = if (hasMedia) NodeStatus.DONE else NodeStatus.IDLE,
+            statusText = if (hasMedia) "来自资产库" else "",
+            model = item.model,
+            size = item.size.ifBlank { "1024*1024" },
+            resolution = item.resolution.ifBlank { "720P" },
+            duration = item.duration.takeIf { it > 0 } ?: 5,
+            voice = item.voice.ifBlank { "longanlingxin" },
+            versions = if (hasMedia) listOf(version) else emptyList(),
+            activeVersionId = if (hasMedia) version.id else null
+        )
+        addNode(node)
+        if (!item.builtin) assets.touch(item.id)
+        return node
+    }
+
+    /** 把当前节点的当前版本手动保存到资产库；媒体会复制一份，不依赖来源作品。 */
+    fun saveNodeToLibrary(nodeId: String): Boolean {
+        val p = _current.value ?: return false
+        val node = p.nodes.firstOrNull { it.id == nodeId } ?: return false
+        val kind = AssetKind.fromNodeType(node.type)
+        if (kind == AssetKind.TEXT) {
+            val text = if (node.type == NodeType.TEXT) {
+                node.prompt.ifBlank { node.text }
+            } else {
+                node.text.ifBlank { node.activeVersion?.text.orEmpty() }
+            }
+            if (text.isBlank()) return false
+            assets.recordCanvasText(
+                p.id, p.name, node.id, node.title, text, node.model, copyToLibrary = true
+            )
+            return true
+        }
+        val version = node.activeVersion ?: node.versions.lastOrNull() ?: run {
+            if (node.mediaName == null && node.mediaUrl.isNullOrBlank()) return false
+            NodeAssetVersion(
+                mediaName = node.mediaName,
+                mediaUrl = node.mediaUrl,
+                model = node.model,
+                prompt = node.prompt,
+                size = node.size,
+                resolution = node.resolution,
+                duration = node.duration,
+                voice = node.voice,
+                text = node.text
+            )
+        }
+        assets.recordCanvasVersion(
+            p.id, p.name, node.id, node.type, node.title, version, copyToLibrary = true
+        )
+        return true
+    }
+
     suspend fun addAssetFromUri(type: NodeType, uri: Uri, ext: String): CanvasNode? {
         val p = _current.value ?: return null
         val file = store.copyMediaFromUri(p.id, uri, context, ext)
+        val (x, y) = nextNodePosition(p.nodes)
         val node = CanvasNode(
             type = type,
-            x = 80f + (p.nodes.size % 3) * 260f,
-            y = 120f + (p.nodes.size / 3) * 200f,
+            x = x,
+            y = y,
             title = "导入素材",
             mediaName = file.name
         )
         addNode(node)
+        AssetKind.fromNodeType(type)?.let { kind ->
+            assets.recordProjectFile(p.id, p.name, kind, node.id, node.title, file.name)
+        }
         return node
     }
 
@@ -358,6 +469,9 @@ class ProjectRepository(
         val file = store.copyMediaFromUri(p.id, uri, context, ext)
         updateNodeById(p.id, nodeId) {
             it.copy(mediaName = file.name, status = NodeStatus.IDLE, statusText = "", error = null)
+        }
+        AssetKind.fromFileName(file.name)?.let { kind ->
+            assets.recordProjectFile(p.id, p.name, kind, nodeId, "导入素材", file.name)
         }
     }
 
@@ -439,6 +553,9 @@ class ProjectRepository(
                         activeVersionId = version.id
                     )
                 }
+                assets.recordCanvasVersion(
+                    projectId, project.name, nodeId, node.type, node.title, version
+                )
                 markCoverIfNeeded(projectId, name)
             }
 
@@ -491,6 +608,9 @@ class ProjectRepository(
                         activeVersionId = version.id
                     )
                 }
+                assets.recordCanvasVersion(
+                    projectId, project.name, nodeId, node.type, node.title, version
+                )
             }
 
             NodeType.TTS -> {
@@ -518,6 +638,9 @@ class ProjectRepository(
                         activeVersionId = version.id
                     )
                 }
+                assets.recordCanvasVersion(
+                    projectId, project.name, nodeId, node.type, node.title, version
+                )
             }
 
             NodeType.STT -> {
@@ -534,6 +657,10 @@ class ProjectRepository(
                 updateNodeById(projectId, nodeId) {
                     it.copy(status = NodeStatus.DONE, statusText = "已完成", text = text, error = null)
                 }
+                assets.recordCanvasText(
+                    projectId, project.name, nodeId, node.title, text,
+                    model = node.model.ifBlank { settings.asrModel }
+                )
             }
 
             else -> Unit
@@ -734,6 +861,22 @@ class ProjectRepository(
 
     private fun isAudio(f: File): Boolean =
         f.extension.lowercase() in setOf("wav", "mp3", "m4a", "aac", "ogg", "flac", "amr")
+
+    /** 新节点优先落在左侧两列的空位，摆满后再往下排，保证插入后容易在画布里看到。 */
+    private fun nextNodePosition(nodes: List<CanvasNode>): Pair<Float, Float> {
+        for (row in 0 until 12) {
+            for (col in 0 until 2) {
+                val x = 80f + col * 260f
+                val y = 120f + row * 320f
+                val occupied = nodes.any {
+                    kotlin.math.abs(it.x - x) < 180f && kotlin.math.abs(it.y - y) < 260f
+                }
+                if (!occupied) return x to y
+            }
+        }
+        val maxY = nodes.maxOfOrNull { it.y } ?: 0f
+        return 80f to maxY + 340f
+    }
 
     private fun mimeOf(name: String): String = when (name.substringAfterLast('.').lowercase()) {
         "wav" -> "audio/wav"

@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yingge.frame.FrameApp
 import com.yingge.frame.cloud.CloudAigc
+import com.yingge.frame.data.AssetKind
 import com.yingge.frame.data.CanvasNode
 import com.yingge.frame.data.NodeType
 import kotlinx.coroutines.Job
@@ -49,8 +50,17 @@ class ToolsViewModel(app: Application) : AndroidViewModel(app) {
                 val bytes = CloudAigc.generateImage(
                     frameApp.settings.value, prompt, imageModel, imageSize
                 ) { imageProgress = it }
-                imageResult = frameApp.store.saveLibrary(
+                val file = frameApp.store.saveLibrary(
                     "img-${System.currentTimeMillis()}.png", bytes
+                )
+                imageResult = file
+                frameApp.assets.recordToolOutput(
+                    file = file,
+                    kind = AssetKind.IMAGE,
+                    name = prompt.take(24).ifBlank { "AI 图片" },
+                    model = imageModel,
+                    prompt = prompt,
+                    size = imageSize
                 )
             } catch (e: Exception) {
                 imageError = e.message ?: "生成失败"
@@ -124,8 +134,18 @@ class ToolsViewModel(app: Application) : AndroidViewModel(app) {
                 val videoUrl = url ?: throw IllegalStateException("生成超时")
                 videoProgress = "正在下载视频…"
                 val bytes = CloudAigc.download(videoUrl, 300_000)
-                videoResult = frameApp.store.saveLibrary(
+                val file = frameApp.store.saveLibrary(
                     "vid-${System.currentTimeMillis()}.mp4", bytes
+                )
+                videoResult = file
+                frameApp.assets.recordToolOutput(
+                    file = file,
+                    kind = AssetKind.VIDEO,
+                    name = prompt.take(24).ifBlank { "AI 视频" },
+                    model = videoModel,
+                    prompt = prompt,
+                    resolution = videoResolution,
+                    duration = videoDuration
                 )
             } catch (e: Exception) {
                 videoError = e.message ?: "生成失败"
@@ -167,8 +187,18 @@ class ToolsViewModel(app: Application) : AndroidViewModel(app) {
                     frameApp.settings.value, text, ttsVoice,
                     frameApp.settings.value.ttsModel
                 ) { ttsProgress = it }
-                ttsResult = frameApp.store.saveLibrary(
+                val file = frameApp.store.saveLibrary(
                     "tts-${System.currentTimeMillis()}.$ext", bytes
+                )
+                ttsResult = file
+                frameApp.assets.recordToolOutput(
+                    file = file,
+                    kind = AssetKind.AUDIO,
+                    name = text.take(24),
+                    model = frameApp.settings.value.ttsModel,
+                    prompt = text,
+                    text = text,
+                    voice = ttsVoice
                 )
             } catch (e: Exception) {
                 ttsError = e.message ?: "合成失败"
@@ -223,10 +253,16 @@ class ToolsViewModel(app: Application) : AndroidViewModel(app) {
                         else -> "mp3"
                     }
                 }
-                sttResult = CloudAigc.transcribe(
+                val text = CloudAigc.transcribe(
                     frameApp.settings.value, bytes, mime, format,
                     frameApp.settings.value.asrModel
                 ) { sttProgress = it }
+                sttResult = text
+                frameApp.assets.recordToolText(
+                    name = "转写 · " + text.trim().take(18),
+                    text = text,
+                    model = frameApp.settings.value.asrModel
+                )
             } catch (e: Exception) {
                 sttError = e.message ?: "识别失败"
             } finally {
