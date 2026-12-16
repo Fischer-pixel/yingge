@@ -26,7 +26,7 @@
 | 直接播放 | 生成完成的视频 / 音频可在画布节点上直接点击播放，无需先进入节点；节点编辑器内也会自动预览视频 |
 | 参考资产 | 生视频提示词用 `@图1` / `@视频1` / `@音频1`（或 `@节点标题`）引用已连线素材；无 `@` 时沿用首帧图 |
 | 生成参数 | 生图尺寸、视频分辨率（480P/720P/1080P）可选；视频时长支持模型范围内任意整数（wan3.0-video 2–30 秒，happywan 2–45 秒） |
-| Agent | OpenAI 兼容 `chat/completions` + function calling，默认最多 64 轮工具循环（设置可调）；支持 15 个可切换模型、5 档思考强度、图片上传、Markdown 渲染（含表格）；工具可新建并命名画布、选择内置参考音色、读写尺寸 / 分辨率 / 时长 / 模型 / 音色等画布参数；可在设置中调整上下文保留消息数、最长输出 tokens 与工具轮数，超出保留条数的历史会自动压缩成摘要 |
+| Agent | OpenAI 兼容 `chat/completions` + function calling，默认最多 64 轮工具循环（设置可调）；支持 15 个可切换模型、5 档思考强度、图片上传、Markdown 渲染（含表格）；工具可新建并命名画布、选择内置参考音色、读写尺寸 / 分辨率 / 时长 / 模型 / 音色等画布参数；按 token 级上下文窗口（默认 400k，可调 200k–1M）自动裁剪旧工具结果并压缩为检查点摘要，支持 `load_skill` 技能按需加载 |
 | 对话 | 发送后立即显示用户消息（成功前不落盘）；后台继续执行，离开 Agent 页面再进入仍能看到进行中或已完成的结果；多轮记忆；可查看、切换、删除历史对话；消息气泡下方支持复制、重新生成与编辑上一条（重新编辑入口在最新用户消息下方），正文支持长按选择部分文字 |
 | 技能 | 内置 HappyWan PE、Wan3.0 社区经验、短剧分镜师、分镜转视频、角色设定师、口播编导、爆款复刻；支持导入/下载 `.md` 与 JSON |
 | 原子工具 | 独立生图 / 生视频 / 配音 / 转写页面，产物自动存本地并自动进入资产库，可一键加入画布 |
@@ -44,6 +44,18 @@
 - STT：`qwen-audio-3.0-asr-flash`（本地音频 Base64 直传，≤10MB / 5 分钟）
 - Agent：`qwen3.8-max` 默认，另有 `qwen4-max`、`qwen3.7-max`、`qwen3.7-plus`、`qwen3.8-flash`、`qwen3.6-flash`、`glm-5.4`、`glm-5.3`、`glm-5.2`、`deepseek-v4-pro`、`deepseek-v4-pro-0813`、`deepseek-v4-flash-0731`、`deepseek-v4.1-flash`、`deepseek-v4.1-flash-1017` 与 `auto`
 - 思考强度：关闭 / 低 / 中 / 高 / 极高，对应 `enable_thinking=false` 或 `reasoning_effort=low|medium|high|xhigh`；GLM 部分型号强制思考，自动省略关闭参数
+
+## Agent 上下文与压缩
+
+请求固定为 `system + tools + transcript` 的 OpenAI 兼容范式，尽量复用前缀缓存：
+
+- `system` 只放稳定内容：身份与画布约定、工具约定、`<available_skills>` 技能目录摘要（按 id 排序），不含当前画布快照与技能正文
+- 每条用户消息携带一次 `<environment_context>` 画布快照；历史消息 append-only，原样回放 `user`、`assistant(tool_calls)` 与 `tool(tool_call_id, content)`，不重写旧消息
+- 工具结果先按单条上限（窗口的 1%，最高 8000 tokens）做 head 60% / tail 20% 确定性截断；估算 token 包含 CJK / ASCII 文本、图片固定成本与固定开销，并用服务端 `usage.prompt_tokens` 校准
+- 当估算超过预算触发线（窗口约 80%，预留输出与 headroom）时：先裁掉保留区外较早的工具结果；仍超限则复用同一 `system + tools + 消息前缀`，末尾追加压缩指令让模型生成 `<compacted-summary>` 检查点，旧区间替换为检查点、最近消息按窗口 16% 保留，边界对齐到用户/技能轮次或 assistant `tool_calls` 组起点，不拆开 tool-call 组
+- 检查点摘要与边界持久化到会话，原始消息仍完整保存在本地历史中，界面顶部显示压缩提示条
+- 技能：目录摘要常驻 system；选中技能时以受保护的 `role=skill` 消息注入完整 `SKILL.md` 内容块，压缩时 pinned 保留；模型也可随时调用 `load_skill` 读取已安装技能正文
+- 设置项：上下文窗口 tokens（默认 400000，范围 200000–1000000）、最长输出 tokens（0 为模型默认）、工具调用最大轮数（默认 64）
 
 ## 内置参考音频
 
@@ -133,6 +145,7 @@ Kotlin 1.9.24 · Jetpack Compose (BOM 2024.10) · Material 3 · Navigation Compo
 - Agent 模拟器实测：模型下拉、思考强度切换、图片上传与视觉识别、多轮记忆、Markdown 渲染、历史对话恢复、成功后才创建对话
 - 对话交互实测：发送后立即显示用户消息与「发送中」状态；消息下方复制 / 重新生成 / 编辑上一条；长按回复可选择部分文字
 - Agent 工具实测：`get_canvas` 读取分辨率/时长等参数，`update_node` 成功把视频节点改为 1080P、7 秒且未触发执行
+- 上下文引擎模拟器实测（本地模拟 OpenAI 兼容服务）：请求保持稳定 `system + tools + append-only transcript`，旧工具结果按上限 head/tail 截断；技能以 `<skill_content>` 注入且 `load_skill` 可用；超过 200k 预算自动裁剪并触发检查点摘要，压缩后保留受保护技能、不拆开 tool_calls 组，检查点持久化并在下一轮复用；新建画布后对话与压缩状态成功复制
 - 技能实测：HappyWan PE / Wan3.0 内置技能安装、卸载、重启后状态保持，`SKILL.md` 格式说明与 `.md` 导出入口
 - 参考资产实测：音频节点连线到生视频节点后出现 `@音频1` 插入 chip，点击写入提示词
 - 资产库实测：首次启用自动补录已有作品版本、文本和工具产物；图片 / 视频 / 音频 / 文本筛选、搜索、收藏、重命名、删除；节点「存入资产库」复制副本并写入索引；资产跨作品加入画布、内置音色加入为音频节点；本地导入图片入库
@@ -147,6 +160,10 @@ app/src/main/java/com/yingge/frame/
 ├── cloud/CloudAigc.kt        # 生图 / 视频 / TTS / STT / LLM
 ├── data/                     # 模型、存储、资产库、仓库、技能
 ├── agent/AgentEngine.kt      # function calling 编排循环
+├── agent/ContextAssembler.kt # system / 消息信封 / 请求组装与压缩边界
+├── agent/ContextCompactor.kt # token 预算、工具结果裁剪与检查点摘要
+├── agent/TokenMeter.kt       # token 估算与 usage 校准
+├── agent/ToolResultTruncator.kt # 工具结果 head/tail 截断
 └── ui/                       # 首页 / 画布 / 资产 / Agent / 工具 / 技能 / 设置
 ```
 
