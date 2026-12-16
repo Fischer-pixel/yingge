@@ -3,6 +3,7 @@ package com.yingge.frame.ui.settings
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,7 +72,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var form by remember { mutableStateOf(initial) }
     var showKey by remember { mutableStateOf(false) }
     var showReset by remember { mutableStateOf(false) }
-    var contextMessagesText by remember { mutableStateOf(initial.agentContextMessages.toString()) }
+    var windowTokensText by remember { mutableStateOf(initial.agentContextWindowTokens.toString()) }
     var maxOutputText by remember { mutableStateOf(initial.agentMaxOutputTokens.toString()) }
     var toolRoundsText by remember { mutableStateOf(initial.agentToolRounds.toString()) }
 
@@ -226,21 +227,39 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            SectionHeader("Agent 上下文", "超出保留条数后较早对话会自动压缩成摘要；0 表示不限制输出长度")
+            SectionHeader("Agent 上下文", "按 token 预算自动压缩较早对话为检查点摘要；0 表示不限制输出长度")
             GlassCard(corner = 18.dp) {
                 Column(Modifier.padding(14.dp)) {
                     YinggeTextField(
-                        value = contextMessagesText,
+                        value = windowTokensText,
                         onValueChange = { raw ->
-                            contextMessagesText = raw.filter { it.isDigit() }.take(3)
+                            windowTokensText = raw.filter { it.isDigit() }.take(7)
                         },
-                        label = "上下文保留消息数（4–200）",
-                        placeholder = "30",
+                        label = "上下文窗口 tokens（200000–1000000）",
+                        placeholder = "400000",
                         singleLine = true
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val currentWindow = windowTokensText.toIntOrNull()
+                        listOf(
+                            200_000 to "200k",
+                            400_000 to "400k",
+                            600_000 to "600k",
+                            800_000 to "800k",
+                            1_000_000 to "1M"
+                        ).forEach { (value, label) ->
+                            SelectChip(label, currentWindow == value) {
+                                windowTokensText = value.toString()
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "应用只把最近 N 条历史原文发给模型；更早的对话会先压缩成摘要，避免上下文无限增长。模型原生上下文窗口由所选模型决定。",
+                        "默认 400k。system、工具定义与历史估算超过约 80% 窗口时，会先裁剪较早的工具结果，再把旧对话压缩成检查点摘要；最近消息按窗口比例保留原文，画布快照随每条用户消息携带，system 前缀保持稳定以命中缓存。",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary
                     )
@@ -321,13 +340,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
                 NeonButton("保存设置", modifier = Modifier.weight(1.2f)) {
                     val saved = form.copy(
-                        agentContextMessages = contextMessagesText.toIntOrNull()?.coerceIn(4, 200) ?: 30,
+                        agentContextWindowTokens = windowTokensText.toIntOrNull()?.coerceIn(200_000, 1_000_000) ?: 400_000,
                         agentMaxOutputTokens = maxOutputText.toIntOrNull()?.coerceIn(0, 64_000) ?: 0,
                         agentToolRounds = toolRoundsText.toIntOrNull()?.coerceIn(1, 200) ?: 64
                     )
                     app.settings.save(saved)
                     form = saved
-                    contextMessagesText = saved.agentContextMessages.toString()
+                    windowTokensText = saved.agentContextWindowTokens.toString()
                     maxOutputText = saved.agentMaxOutputTokens.toString()
                     toolRoundsText = saved.agentToolRounds.toString()
                     Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
@@ -348,7 +367,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     showReset = false
                     app.settings.resetToBuild()
                     form = app.settings.value
-                    contextMessagesText = form.agentContextMessages.toString()
+                    windowTokensText = form.agentContextWindowTokens.toString()
                     maxOutputText = form.agentMaxOutputTokens.toString()
                     toolRoundsText = form.agentToolRounds.toString()
                     Toast.makeText(context, "已恢复", Toast.LENGTH_SHORT).show()

@@ -129,7 +129,14 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
     var showDelete by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    val messages = project?.messages ?: emptyList()
+    val rawMessages = project?.messages ?: emptyList()
+    val messages = rawMessages.filterNot { it.hiddenInUi }
+    val conversation = project?.activeConversation
+    val compactionSummary = conversation?.compactionSummary.orEmpty()
+    val compactedCount = if (compactionSummary.isNotBlank()) {
+        val idx = rawMessages.indexOfFirst { it.id == conversation?.compactedThroughId }
+        if (idx >= 0) idx + 1 else rawMessages.size
+    } else 0
     val lastUserIndex = messages.indexOfLast { it.role == "user" }
     val lastAssistantIndex = messages.indexOfLast { it.role == "assistant" }
     val conversations = project?.conversations?.sortedByDescending { it.updatedAt } ?: emptyList()
@@ -242,6 +249,11 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                             },
                             onHistory = { showHistory = true }
                         )
+                    }
+                }
+                if (compactionSummary.isNotBlank() && messages.isNotEmpty()) {
+                    item(key = "checkpoint") {
+                        CheckpointBanner(compactedCount)
                     }
                 }
                 itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
@@ -719,8 +731,32 @@ private fun AgentWelcome(
 }
 
 @Composable
-private fun ErrorBubble(message: String, onDismiss: () -> Unit) {
-    Row(Modifier.fillMaxWidth()) {
+private fun CheckpointBanner(compactedCount: Int) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Cyan.copy(alpha = 0.06f))
+            .border(1.dp, Cyan.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.History, null, tint = Cyan, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(
+            if (compactedCount > 0) {
+                "较早的 $compactedCount 条消息已压缩为检查点摘要，原始记录仍保存在本机"
+            } else {
+                "较早的消息已压缩为检查点摘要，原始记录仍保存在本机"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = TextTertiary
+        )
+    }
+}
+
+@Composable
+private fun ErrorBubble(message: String, onDismiss: () -> Unit) {    Row(Modifier.fillMaxWidth()) {
         AssistantAvatar()
         Spacer(Modifier.width(8.dp))
         Box(
@@ -861,6 +897,28 @@ private fun MessageBubble(
                     }
                 }
             }
+        }
+
+        "skill" -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(22.dp)
+                    .background(Violet.copy(alpha = 0.14f), RoundedCornerShape(7.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Outlined.Extension,
+                    null,
+                    tint = Violet,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "技能 · ${message.content}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextTertiary
+            )
         }
 
         "tool" -> {
