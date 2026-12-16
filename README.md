@@ -71,8 +71,8 @@ Agent 输入区左下角「+」可添加图片或文档。文档在**上传时�
 
 请求固定为 `system + tools + transcript` 的 OpenAI 兼容范式，尽量复用前缀缓存：
 
-- `system` 只放稳定内容：身份与画布约定、工具约定、`<available_skills>` 技能目录摘要（按 id 排序），不含当前画布快照与技能正文
-- 每条用户消息携带一次 `<environment_context>` 画布快照；历史消息 append-only，原样回放 `user`、`assistant(tool_calls)` 与 `tool(tool_call_id, content)`，不重写旧消息
+- `system` 只放稳定内容：身份与画布约定、工具约定、`<available_skills>` 技能目录摘要（按 id 排序），不含当前画布快照、设备环境与技能正文
+- 每条用户消息携带一次 `<environment_context>`：每轮采样的手机环境（当前时间/时区、机型、Android 版本、屏幕、系统语言、应用版本）与画布快照（节点/连线/参数）；历史消息 append-only，原样回放 `user`、`assistant(tool_calls)` 与 `tool(tool_call_id, content)`，不重写旧消息
 - 工具结果先按单条上限（窗口的 1%，最高 8000 tokens）做 head 60% / tail 20% 确定性截断；估算 token 包含 CJK / ASCII 文本、图片固定成本与固定开销，并用服务端 `usage.prompt_tokens` 校准
 - 当估算超过预算触发线（窗口约 80%，预留输出与 headroom）时：先裁掉保留区外较早的工具结果；仍超限则复用同一 `system + tools + 消息前缀`，末尾追加压缩指令让模型生成 `<compacted-summary>` 检查点，旧区间替换为检查点、最近消息按窗口 16% 保留，边界对齐到用户/技能轮次或 assistant `tool_calls` 组起点，不拆开 tool-call 组
 - 检查点摘要与边界持久化到会话，原始消息仍完整保存在本地历史中，界面顶部显示压缩提示条

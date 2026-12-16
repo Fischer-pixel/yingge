@@ -26,6 +26,7 @@ class AgentSession(
     private val repo: ProjectRepository,
     private val settingsStore: SettingsStore,
     private val skillStore: SkillStore,
+    private val deviceEnvironment: DeviceEnvironment,
     private val scope: CoroutineScope
 ) {
     private val engine = AgentEngine(repo, settingsStore, skillStore)
@@ -149,7 +150,7 @@ class AgentSession(
             attachments = files,
             modelContent = ContextAssembler.userEnvelope(
                 effectivePrompt,
-                ContextAssembler.environmentContext(project)
+                ContextAssembler.environmentContext(project, deviceEnvironment.snapshot())
             )
         )
         launchTurn(
@@ -178,7 +179,7 @@ class AgentSession(
         val userMessage = lastUser.copy(
             modelContent = ContextAssembler.userEnvelope(
                 lastUser.content,
-                ContextAssembler.environmentContext(project)
+                ContextAssembler.environmentContext(project, deviceEnvironment.snapshot())
             )
         )
         launchTurn(
