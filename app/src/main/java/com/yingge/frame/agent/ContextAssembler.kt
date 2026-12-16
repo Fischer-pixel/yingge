@@ -70,6 +70,7 @@ object ContextAssembler {
             appendLine("新建画布用 create_canvas（自行取简短贴题的名字并切换为当前画布）；配音音色 longanlingxin（灵心·女声）/ longanlufeng（鲁风·男声）。")
             appendLine("参考音色用 add_reference_audio 或 generate_video.reference_audio（内置音色或公网音频 URL），提示词里用 @音频1 引用。")
             appendLine("每条用户消息里的 <environment_context> 携带该轮画布快照（节点/连线/参数）；需要最新详情时调用 get_canvas。")
+            appendLine("需要最新信息、实时数据（新闻、天气、价格、赛事等）或你不确定的事实时，调用 web_search 联网检索（可指定 freshness_days）；回答时区分检索结果与自身推断，不要编造来源，检索失败要如实说明。")
             appendLine()
             appendLine("# 可用技能（SKILL.md 目录摘要）")
             appendLine("<available_skills>")

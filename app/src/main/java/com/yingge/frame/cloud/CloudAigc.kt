@@ -320,6 +320,132 @@ object CloudAigc {
         }
     }
 
+    // ---------------- 联网搜索 ----------------
+
+    data class WebSearchResult(
+        val answer: String,
+        val model: String,
+        val searchCount: Int
+    )
+
+    fun helperModel(settings: AppSettings): String =
+        settings.helperModel.trim().ifBlank { DEFAULT_HELPER_MODEL }
+
+    /**
+     * 百炼模型模式联网检索：单次非流式 Chat Completions + enable_search。
+     * 兼容普通 API Key 与 Token Plan Key（MCP 检索在 Token Plan 下不可用）。
+     */
+    suspend fun webSearch(
+        settings: AppSettings,
+        query: String,
+        freshnessDays: Int? = null
+    ): WebSearchResult = withContext(Dispatchers.IO) {
+        requireKey(settings)
+        val candidates = listOfNotNull(
+            helperModel(settings),
+            DEFAULT_HELPER_MODEL,
+            settings.llmModel.trim().ifBlank { null }
+        ).filter { !isChatSearchUnsupported(it) }.distinct()
+        if (candidates.isEmpty()) {
+            throw ApiException("当前模型不支持联网搜索，请在「设置」把工具辅助模型设为 qwen3.8-flash 等 Qwen/DeepSeek 模型")
+        }
+        var lastError: ApiException? = null
+        for (model in candidates) {
+            try {
+                val resp = searchOnce(settings, model, query, freshnessDays)
+                return@withContext parseSearchResponse(resp, model)
+            } catch (e: ApiException) {
+                lastError = e
+                val unsupported = shouldFallbackSearchModel(e.message.orEmpty())
+                if (unsupported && model != candidates.last()) continue
+                throw ApiException(
+                    if (unsupported) {
+                        "${e.message}（请在「设置」把工具辅助模型设为支持联网搜索的 qwen3.8-flash / qwen3.8-max / qwen3.7 系列 / DeepSeek V4）"
+                    } else e.message ?: "联网检索失败"
+                )
+            }
+        }
+        throw lastError ?: ApiException("联网检索失败")
+    }
+
+    private suspend fun searchOnce(
+        settings: AppSettings,
+        model: String,
+        query: String,
+        freshnessDays: Int?
+    ): JSONObject {
+        val searchOptions = JSONObject()
+            .put("search_strategy", "max")
+            .put("forced_search", true)
+        if (freshnessDays != null && freshnessDays in setOf(7, 30, 180, 365)) {
+            searchOptions.put("freshness", freshnessDays)
+        }
+        val body = JSONObject()
+            .put("model", model)
+            .put(
+                "messages",
+                JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", SEARCH_SYSTEM_PROMPT))
+                    .put(JSONObject().put("role", "user").put("content", query))
+            )
+            .put("stream", false)
+            .put("enable_search", true)
+            .put("search_options", searchOptions)
+            .put("include_tool_usage", true)
+            .put("enable_thinking", false)
+        val url = "${compatBase(settings.baseUrl)}/chat/completions"
+        return try {
+            postJson(settings, url, body, 180_000)
+        } catch (e: ApiException) {
+            val msg = e.message.orEmpty()
+            if (msg.contains("enable_thinking") || msg.contains("thinking")) {
+                body.remove("enable_thinking")
+                postJson(settings, url, body, 180_000)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun parseSearchResponse(resp: JSONObject, model: String): WebSearchResult {
+        val content = resp.optJSONArray("choices")
+            ?.optJSONObject(0)
+            ?.optJSONObject("message")
+            ?.optString("content")
+            .orEmpty()
+            .trim()
+        if (content.isEmpty()) throw ApiException("联网检索未返回内容")
+        val count = resp.optJSONObject("usage")
+            ?.optJSONObject("x_tools")
+            ?.optJSONObject("search")
+            ?.optInt("count", 0)
+            ?: 0
+        return WebSearchResult(content, model, count)
+    }
+
+    private fun isChatSearchUnsupported(model: String): Boolean {
+        val m = model.lowercase()
+        return m.startsWith("glm-") || m.startsWith("kimi-")
+    }
+
+    private fun shouldFallbackSearchModel(message: String): Boolean {
+        val m = message.lowercase()
+        return m.contains("enable_search") || m.contains("search_options") ||
+            m.contains("not support") || m.contains("unsupported") || m.contains("不支持") ||
+            m.contains("model_not_found") || m.contains("model not exist") ||
+            m.contains("model_not_exist") || m.contains("does not exist") ||
+            m.contains("模型不存在")
+    }
+
+    private const val DEFAULT_HELPER_MODEL = "qwen3.8-flash"
+
+    private const val SEARCH_SYSTEM_PROMPT =
+        "你是联网检索子任务助手。根据联网搜索结果回答用户的信息需求：\n" +
+            "- 只陈述搜索结果支持的事实，优先给出关键数字、日期、地点和结论；\n" +
+            "- 尽量注明来源名称或链接（如果搜索结果中出现）；\n" +
+            "- 信息不足、互相矛盾或可能过时，要明确说明；\n" +
+            "- 用中文输出简洁摘要（不超过 600 字），不要客套话，不要编造。"
+
     // ---------------- 工具 ----------------
 
     /** 画布图转首帧 data URI：长边 1280，短边不低于 272。 */

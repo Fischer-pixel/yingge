@@ -36,7 +36,9 @@ class SettingsStore(context: Context) {
             agentContextWindowTokens = prefs.getInt("agent_context_window_tokens", 400_000)
                 .coerceIn(200_000, 1_000_000),
             agentMaxOutputTokens = prefs.getInt("agent_max_output_tokens", 0).coerceIn(0, 64_000),
-            agentToolRounds = prefs.getInt("agent_tool_rounds", 64).coerceIn(1, 200)
+            agentToolRounds = prefs.getInt("agent_tool_rounds", 64).coerceIn(1, 200),
+            helperModel = prefs.getString("helper_model", null)?.trim().orEmpty()
+                .ifBlank { "qwen3.8-flash" }
         )
     }
 
@@ -53,6 +55,7 @@ class SettingsStore(context: Context) {
             .putInt("agent_context_window_tokens", s.agentContextWindowTokens.coerceIn(200_000, 1_000_000))
             .putInt("agent_max_output_tokens", s.agentMaxOutputTokens.coerceIn(0, 64_000))
             .putInt("agent_tool_rounds", s.agentToolRounds.coerceIn(1, 200))
+            .putString("helper_model", s.helperModel.trim().ifBlank { "qwen3.8-flash" })
             .apply()
         _settings.value = s
     }

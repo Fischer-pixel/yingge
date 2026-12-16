@@ -198,6 +198,20 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(10.dp))
                     YinggeTextField(
+                        value = form.helperModel,
+                        onValueChange = { form = form.copy(helperModel = it) },
+                        label = "工具辅助模型（联网检索）",
+                        placeholder = "qwen3.8-flash",
+                        singleLine = true
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Agent 调用 web_search 时使用，选择支持 enable_search 的模型（如 qwen3.8-flash / qwen3.8-max / DeepSeek V4）；GLM / Kimi 不支持。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    YinggeTextField(
                         value = form.imageModel,
                         onValueChange = { form = form.copy(imageModel = it) },
                         label = "默认生图模型",

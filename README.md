@@ -26,7 +26,7 @@
 | 直接播放 | 生成完成的视频 / 音频可在画布节点上直接点击播放，无需先进入节点；节点编辑器内也会自动预览视频 |
 | 参考资产 | 生视频提示词用 `@图1` / `@视频1` / `@音频1`（或 `@节点标题`）引用已连线素材；无 `@` 时沿用首帧图 |
 | 生成参数 | 生图尺寸、视频分辨率（480P/720P/1080P）可选；视频时长支持模型范围内任意整数（wan3.0-video 2–30 秒，happywan 2–45 秒） |
-| Agent | OpenAI 兼容 `chat/completions` + function calling，默认最多 64 轮工具循环（设置可调）；支持 15 个可切换模型、5 档思考强度、图片上传、Markdown 渲染（含表格）；工具可新建并命名画布、选择内置参考音色、读写尺寸 / 分辨率 / 时长 / 模型 / 音色等画布参数；按 token 级上下文窗口（默认 400k，可调 200k–1M）自动裁剪旧工具结果并压缩为检查点摘要，支持 `load_skill` 技能按需加载 |
+| Agent | OpenAI 兼容 `chat/completions` + function calling，默认最多 64 轮工具循环（设置可调）；支持 15 个可切换模型、5 档思考强度、图片上传、Markdown 渲染（含表格）；工具可新建并命名画布、选择内置参考音色、读写尺寸 / 分辨率 / 时长 / 模型 / 音色等画布参数；`web_search` 可调用百炼联网检索；按 token 级上下文窗口（默认 400k，可调 200k–1M）自动裁剪旧工具结果并压缩为检查点摘要，支持 `load_skill` 技能按需加载 |
 | 对话 | 发送后立即显示用户消息（成功前不落盘）；后台继续执行，离开 Agent 页面再进入仍能看到进行中或已完成的结果；多轮记忆；可查看、切换、删除历史对话；消息气泡下方支持复制、重新生成与编辑上一条（重新编辑入口在最新用户消息下方），正文支持长按选择部分文字 |
 | 技能 | 内置 HappyWan PE、Wan3.0 社区经验、短剧分镜师、分镜转视频、角色设定师、口播编导、爆款复刻；支持导入/下载 `.md` 与 JSON |
 | 原子工具 | 独立生图 / 生视频 / 配音 / 转写页面，产物自动存本地并自动进入资产库，可一键加入画布 |
@@ -44,6 +44,16 @@
 - STT：`qwen-audio-3.0-asr-flash`（本地音频 Base64 直传，≤10MB / 5 分钟）
 - Agent：`qwen3.8-max` 默认，另有 `qwen4-max`、`qwen3.7-max`、`qwen3.7-plus`、`qwen3.8-flash`、`qwen3.6-flash`、`glm-5.4`、`glm-5.3`、`glm-5.2`、`deepseek-v4-pro`、`deepseek-v4-pro-0813`、`deepseek-v4-flash-0731`、`deepseek-v4.1-flash`、`deepseek-v4.1-flash-1017` 与 `auto`
 - 思考强度：关闭 / 低 / 中 / 高 / 极高，对应 `enable_thinking=false` 或 `reasoning_effort=low|medium|high|xhigh`；GLM 部分型号强制思考，自动省略关闭参数
+- 工具辅助模型：默认 `qwen3.8-flash`，用于 `web_search` 联网检索；设置里可改为任意支持 `enable_search` 的模型（Qwen3.6 及以后、Qwen4、DeepSeek V4 系列）
+
+## Agent 联网检索
+
+`web_search` 是所有技能都可用的基础工具，实现为一次独立的非流式 Chat Completions 请求（不依赖 MCP，普通 API Key 和 Token Plan Key 都可用）：
+
+- 请求体带 `enable_search: true`、`search_options: { search_strategy: "max", forced_search: true, freshness?: 7|30|180|365 }` 与 `include_tool_usage: true`
+- 使用独立的「工具辅助模型」（默认 `qwen3.8-flash`），即使 Agent 主模型是 GLM / Kimi 也能联网；如果没有可用模型会回退到默认辅助模型
+- Chat Completions 协议不返回结构化来源列表，工具结果是检索后的归纳摘要（≤600 字），并附带 `search_count`；计数为 0 时提示模型可能未实际联网或触发限流
+- 回答时由主模型整合检索摘要；搜索按百炼联网搜索计费，主账号首次有 2000 次免费额度，之后按策略计费，单账号默认 15 RPS
 
 ## Agent 上下文与压缩
 
@@ -145,6 +155,7 @@ Kotlin 1.9.24 · Jetpack Compose (BOM 2024.10) · Material 3 · Navigation Compo
 - Agent 模拟器实测：模型下拉、思考强度切换、图片上传与视觉识别、多轮记忆、Markdown 渲染、历史对话恢复、成功后才创建对话
 - 对话交互实测：发送后立即显示用户消息与「发送中」状态；消息下方复制 / 重新生成 / 编辑上一条；长按回复可选择部分文字
 - Agent 工具实测：`get_canvas` 读取分辨率/时长等参数，`update_node` 成功把视频节点改为 1080P、7 秒且未触发执行
+- Agent 联网检索实测（本地模拟服务）：`web_search` 在工具列表中且技能白名单下仍可用；辅助模型默认为 `qwen3.8-flash`，请求携带 `enable_search: true`、`forced_search: true`、`search_strategy: max`、`freshness: 7` 与 `include_tool_usage: true`；返回摘要与 `search_count` 进入工具消息并由主模型继续整理
 - 上下文引擎模拟器实测（本地模拟 OpenAI 兼容服务）：请求保持稳定 `system + tools + append-only transcript`，旧工具结果按上限 head/tail 截断；技能以 `<skill_content>` 注入且 `load_skill` 可用；超过 200k 预算自动裁剪并触发检查点摘要，压缩后保留受保护技能、不拆开 tool_calls 组，检查点持久化并在下一轮复用；新建画布后对话与压缩状态成功复制
 - 技能实测：HappyWan PE / Wan3.0 内置技能安装、卸载、重启后状态保持，`SKILL.md` 格式说明与 `.md` 导出入口
 - 参考资产实测：音频节点连线到生视频节点后出现 `@音频1` 插入 chip，点击写入提示词

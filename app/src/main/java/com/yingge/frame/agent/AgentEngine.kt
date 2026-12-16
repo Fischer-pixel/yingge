@@ -241,6 +241,27 @@ class AgentEngine(
                     .put("required", JSONArray(listOf("id")))
             ),
             tool(
+                "web_search",
+                "联网检索最新信息（新闻、天气、股票、赛事、政策、价格、实时事实等）。返回带来源线索的检索摘要；不编造结果。",
+                JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties", JSONObject()
+                            .put(
+                                "query",
+                                JSONObject().put("type", "string")
+                                    .put("description", "检索问题或关键词，尽量写明对象、时间、地点等限定条件")
+                            )
+                            .put(
+                                "freshness_days",
+                                JSONObject().put("type", "integer")
+                                    .put("enum", JSONArray(listOf(7, 30, 180, 365)))
+                                    .put("description", "可选：只检索最近 N 天内的信息（7/30/180/365），不传表示不限时间")
+                            )
+                    )
+                    .put("required", JSONArray(listOf("query")))
+            ),
+            tool(
                 "get_canvas", "读取当前画布的信息、节点与连线，返回每个节点的 id、类型、标题、位置、状态和文本摘要。",
                 JSONObject().put("type", "object").put("properties", JSONObject())
             ),
@@ -387,8 +408,13 @@ class AgentEngine(
         val allowed = skill?.allowedTools?.takeIf { it.isNotEmpty() }?.toSet()
             ?: return all
         return all.filter {
-            it.first in allowed || it.first == "get_canvas" || it.first == "update_node" || it.first == "load_skill"
+            it.first in allowed || it.first in BASELINE_TOOLS
         }
+    }
+
+    private companion object {
+        /** 技能白名单之外始终可用的基础工具：导航、读取、联网检索与技能正文加载。 */
+        val BASELINE_TOOLS = setOf("get_canvas", "update_node", "load_skill", "web_search")
     }
 
     private fun tool(name: String, description: String, parameters: JSONObject): Pair<String, JSONObject> =
@@ -419,6 +445,32 @@ class AgentEngine(
                         .put("name", target.name)
                         .put("content", skillStore.skillContentBlock(target))
                         .toString()
+                }
+            }
+
+            "web_search" -> {
+                val query = args.optString("query").trim()
+                if (query.isBlank()) return err("query 不能为空")
+                val freshness = args.opt("freshness_days")?.toString()?.trim()?.toIntOrNull()
+                    ?.takeIf { it in setOf(7, 30, 180, 365) }
+                try {
+                    val found = CloudAigc.webSearch(settingsStore.value, query, freshness)
+                    val out = JSONObject()
+                        .put("ok", true)
+                        .put("message", "已联网检索：${query.replace("\n", " ").take(24)}")
+                        .put("query", query)
+                        .put("answer", found.answer)
+                        .put("model", found.model)
+                        .put("search_count", found.searchCount)
+                    if (freshness != null) out.put("freshness_days", freshness)
+                    if (found.searchCount == 0) {
+                        out.put("note", "搜索计数为 0：可能未触发实际联网或触发限流，请谨慎采信并告知用户")
+                    }
+                    out.toString()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    err("联网检索失败：${e.message ?: "未知错误"}")
                 }
             }
 

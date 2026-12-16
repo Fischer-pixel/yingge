@@ -464,7 +464,9 @@ data class AppSettings(
     /** 单次回复 max_tokens，0 表示不传、沿用模型默认上限 */
     val agentMaxOutputTokens: Int = 0,
     /** 单轮对话内最多执行多少轮工具调用 */
-    val agentToolRounds: Int = 64
+    val agentToolRounds: Int = 64,
+    /** 联网检索等辅助工具使用的模型（默认 qwen3.8-flash） */
+    val helperModel: String = "qwen3.8-flash"
 ) {
     val configured: Boolean get() = apiKey.isNotBlank()
 }
