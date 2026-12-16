@@ -19,10 +19,10 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     val runProjectId: StateFlow<String?> = session.runProjectId
     val skillId: StateFlow<String?> = session.skillId
     val attachments: StateFlow<List<ChatAttachment>> = session.attachments
-    val parsingDocs: StateFlow<List<AgentSession.ParsingDoc>> = session.parsingDocs
+    val importingDocs: StateFlow<List<AgentSession.ImportingDoc>> = session.importingDocs
     val error: StateFlow<String?> = session.error
-    val pendingUser: StateFlow<ChatMessage?> = session.pendingUser
     val liveTools: StateFlow<List<ChatMessage>> = session.liveTools
+    val liveNote: StateFlow<String?> = session.liveNote
     val editingLast: StateFlow<Boolean> = session.editingLast
     val editText: StateFlow<String?> = session.editText
 

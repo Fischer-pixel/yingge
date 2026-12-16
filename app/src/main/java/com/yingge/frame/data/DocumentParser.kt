@@ -29,6 +29,7 @@ import java.util.zip.ZipInputStream
 object DocumentParser {
 
     const val MAX_DOC_CHARS = 60_000
+    const val MAX_RAW_DOC_BYTES = 25 * 1024 * 1024
     private const val MAX_LOCAL_TEXT_BYTES = 1024 * 1024
     private const val MAX_DOCX_ENTRY_BYTES = 24 * 1024 * 1024
     private const val MAX_PDF_BYTES = 10 * 1024 * 1024
@@ -77,12 +78,47 @@ object DocumentParser {
         settings: AppSettings,
         meta: FileMeta = inspect(context, uri)
     ): ParsedDocument = withContext(Dispatchers.IO) {
+        ensureSupported(meta)
         when (meta.ext) {
             "md", "markdown", "txt" -> parsePlainText(context, uri, meta)
             "docx" -> parseDocx(context, uri, meta)
             "pdf" -> parsePdf(context, uri, meta, settings)
+            else -> throw IllegalArgumentException("仅支持 PDF、Word（.docx）、Markdown（.md）和纯文本（.txt）")
+        }
+    }
+
+    fun ensureSupported(meta: FileMeta) {
+        when (meta.ext) {
+            "md", "markdown", "txt", "docx", "pdf" -> Unit
             "doc" -> throw IllegalArgumentException("暂不支持旧版 .doc，请用 Word 另存为 .docx 或导出 PDF 后再上传")
             else -> throw IllegalArgumentException("仅支持 PDF、Word（.docx）、Markdown（.md）和纯文本（.txt）")
+        }
+    }
+
+    /** 把选中文档复制到应用私有目录（只复制原文件，不解析），限制原始文件大小。 */
+    fun copyToFile(context: Context, uri: Uri, target: File, limit: Int = MAX_RAW_DOC_BYTES) {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalArgumentException("无法读取所选文件")
+        try {
+            input.use { ins ->
+                target.parentFile?.mkdirs()
+                target.outputStream().use { out ->
+                    val buf = ByteArray(32 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > limit) {
+                            throw IllegalArgumentException("文档过大（超过 ${limit / (1024 * 1024)}MB），请压缩或拆分后再上传")
+                        }
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            runCatching { target.delete() }
+            throw e
         }
     }
 

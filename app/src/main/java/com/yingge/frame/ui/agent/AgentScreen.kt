@@ -123,10 +123,10 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
     val running by vm.running.collectAsStateWithLifecycle()
     val skillId by vm.skillId.collectAsStateWithLifecycle()
     val pending by vm.attachments.collectAsStateWithLifecycle()
-    val parsingDocs by vm.parsingDocs.collectAsStateWithLifecycle()
+    val importingDocs by vm.importingDocs.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
-    val pendingUser by vm.pendingUser.collectAsStateWithLifecycle()
     val liveTools by vm.liveTools.collectAsStateWithLifecycle()
+    val liveNote by vm.liveNote.collectAsStateWithLifecycle()
     val runProjectId by vm.runProjectId.collectAsStateWithLifecycle()
     val editingLast by vm.editingLast.collectAsStateWithLifecycle()
     val editText by vm.editText.collectAsStateWithLifecycle()
@@ -158,9 +158,8 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
         ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) vm.attachDocument(uri) }
 
-    LaunchedEffect(messages.size, pendingUser, liveTools.size, showRun, error, project?.id) {
+    LaunchedEffect(messages.size, liveTools.size, showRun, error, project?.id, liveNote) {
         val total = messages.size + (if (showRun) liveTools.size else 0) +
-            (if (showRun && pendingUser != null) 1 else 0) +
             (if (showRun) 1 else 0) + (if (error != null) 1 else 0)
         if (total > 0) listState.animateScrollToItem(total - 1)
     }
@@ -277,16 +276,6 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                     )
                 }
                 if (showRun) {
-                    val pendingMsg = pendingUser
-                    if (pendingMsg != null) {
-                        item(key = "pending-${pendingMsg.id}") {
-                            MessageBubble(
-                                message = pendingMsg,
-                                projectId = project?.id.orEmpty(),
-                                isPending = true
-                            )
-                        }
-                    }
                     items(liveTools, key = { "live-${it.id}" }) { tool ->
                         MessageBubble(
                             message = tool,
@@ -311,7 +300,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    "正在思考、调用工具…（最多 ${settings.agentToolRounds} 轮）",
+                                    liveNote ?: "正在思考、调用工具…（最多 ${settings.agentToolRounds} 轮）",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextTertiary
                                 )
@@ -321,11 +310,11 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                 }
             }
 
-            if (pending.isNotEmpty() || parsingDocs.isNotEmpty()) {
+            if (pending.isNotEmpty() || importingDocs.isNotEmpty()) {
                 AttachmentStrip(
                     projectId = project?.id.orEmpty(),
                     attachments = pending,
-                    parsingDocs = parsingDocs,
+                    importingDocs = importingDocs,
                     onRemove = vm::removeAttachment
                 )
             }
@@ -401,7 +390,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                         Icon(Icons.Outlined.Stop, "停止", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 } else {
-                    val canSend = (input.isNotBlank() || pending.isNotEmpty()) && parsingDocs.isEmpty()
+                    val canSend = (input.isNotBlank() || pending.isNotEmpty()) && importingDocs.isEmpty()
                     Box(
                         Modifier
                             .size(46.dp)
@@ -482,7 +471,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                 Text("添加素材", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "图片直接作为视觉输入；文档解析成文本后随消息发送给 Agent。",
+                    "图片直接作为视觉输入；文档在发送后由 Agent 解析成文本。",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextTertiary
                 )
@@ -502,7 +491,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                 AttachOption(
                     icon = Icons.Outlined.Description,
                     title = "文档",
-                    desc = "PDF / Word（.docx）/ Markdown / TXT，解析后最多保留 6 万字",
+                    desc = "PDF / Word（.docx）/ Markdown / TXT，发送后解析，最多保留 6 万字",
                     onClick = {
                         showAttachSheet = false
                         documentPicker.launch(arrayOf("*/*"))
@@ -780,7 +769,7 @@ private fun AgentWelcome(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "直接描述你想拍什么。每条对话单独记忆，发送成功后才会出现在历史里。",
+                "直接描述你想拍什么。每条对话单独记忆，发送后立即出现在历史里。",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -865,7 +854,7 @@ private fun ErrorBubble(message: String, onDismiss: () -> Unit) {    Row(Modifie
 private fun AttachmentStrip(
     projectId: String,
     attachments: List<ChatAttachment>,
-    parsingDocs: List<AgentSession.ParsingDoc>,
+    importingDocs: List<AgentSession.ImportingDoc>,
     onRemove: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -877,7 +866,7 @@ private fun AttachmentStrip(
             .padding(top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        parsingDocs.forEach { doc ->
+        importingDocs.forEach { doc ->
             Row(
                 Modifier
                     .height(58.dp)
@@ -901,7 +890,7 @@ private fun AttachmentStrip(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        "正在解析…",
+                        "正在添加…",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary
                     )
@@ -911,6 +900,12 @@ private fun AttachmentStrip(
         attachments.forEach { att ->
             Box {
                 if (att.isDocument) {
+                    val failed = att.state == ChatAttachment.STATE_ERROR
+                    val meta = when (att.state) {
+                        ChatAttachment.STATE_PENDING -> "发送后解析"
+                        ChatAttachment.STATE_ERROR -> "解析失败，发送时重试"
+                        else -> if (att.truncated) "${att.chars} 字 · 已截断" else "${att.chars} 字"
+                    }
                     Row(
                         Modifier
                             .height(58.dp)
@@ -922,7 +917,7 @@ private fun AttachmentStrip(
                         Icon(
                             Icons.Outlined.Description,
                             null,
-                            tint = Cyan,
+                            tint = if (failed) Red else Cyan,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
@@ -935,9 +930,9 @@ private fun AttachmentStrip(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                if (att.truncated) "${att.chars} 字 · 已截断" else "${att.chars} 字",
+                                meta,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextTertiary
+                                color = if (failed) Red else TextTertiary
                             )
                         }
                     }
@@ -958,7 +953,7 @@ private fun AttachmentStrip(
                         .padding(2.dp)
                         .size(18.dp)
                         .background(Color.Black.copy(alpha = 0.65f), CircleShape)
-                        .clickable { onRemove(att.mediaName) },
+                        .clickable { onRemove(att.identity) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Outlined.Close, "移除", tint = Color.White, modifier = Modifier.size(12.dp))
@@ -972,7 +967,6 @@ private fun AttachmentStrip(
 private fun MessageBubble(
     message: ChatMessage,
     projectId: String,
-    isPending: Boolean = false,
     isLatestAssistant: Boolean = false,
     isLatestUser: Boolean = false,
     onRegenerate: (() -> Unit)? = null,
@@ -1001,6 +995,12 @@ private fun MessageBubble(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             docs.forEach { att ->
+                                val failed = att.state == ChatAttachment.STATE_ERROR
+                                val meta = when (att.state) {
+                                    ChatAttachment.STATE_PENDING -> "待解析"
+                                    ChatAttachment.STATE_ERROR -> "解析失败"
+                                    else -> if (att.truncated) "${att.chars}字·截断" else "${att.chars}字"
+                                }
                                 Row(
                                     Modifier
                                         .clip(RoundedCornerShape(10.dp))
@@ -1011,7 +1011,7 @@ private fun MessageBubble(
                                     Icon(
                                         Icons.Outlined.Description,
                                         null,
-                                        tint = Cyan,
+                                        tint = if (failed) Red else Cyan,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
@@ -1025,9 +1025,9 @@ private fun MessageBubble(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        if (att.truncated) "${att.chars}字·截断" else "${att.chars}字",
+                                        meta,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = TextTertiary
+                                        color = if (failed) Red else TextTertiary
                                     )
                                 }
                             }
@@ -1066,23 +1066,15 @@ private fun MessageBubble(
                         }
                     }
                 }
-                if (message.content.isNotBlank() || isPending || isLatestUser) {
+                if (message.content.isNotBlank() || isLatestUser) {
                     Row(
                         Modifier.padding(top = 2.dp, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isPending) {
-                            Text(
-                                "发送中…",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextTertiary,
-                                modifier = Modifier.padding(horizontal = 6.dp)
-                            )
-                        }
                         if (message.content.isNotBlank()) {
                             MessageAction(Icons.Outlined.ContentCopy, "复制消息", ::copyText)
                         }
-                        if (isLatestUser && !isPending) {
+                        if (isLatestUser) {
                             MessageAction(Icons.Outlined.Edit, "重新编辑") { onEditPrevious?.invoke() }
                         }
                     }
@@ -1163,7 +1155,7 @@ private fun MessageBubble(
                     if (message.content.isNotBlank()) {
                         MessageAction(Icons.Outlined.ContentCopy, "复制回复", ::copyText)
                     }
-                    if (isLatestAssistant && !isPending) {
+                    if (isLatestAssistant) {
                         MessageAction(Icons.Outlined.Refresh, "重新生成") { onRegenerate?.invoke() }
                     }
                 }
@@ -1213,7 +1205,7 @@ private fun ConversationHistory(
             }
         }
         Text(
-            "每条对话独立记忆；发送失败的新对话不会出现在这里。",
+            "每条对话独立记忆，可随时回看继续。",
             style = MaterialTheme.typography.labelSmall,
             color = TextTertiary
         )

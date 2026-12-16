@@ -144,8 +144,10 @@ class ProjectRepository(
         val conversations = src.conversations.map { c ->
             c.copy(messages = c.messages.map { m ->
                 m.copy(attachments = m.attachments.map { att ->
-                    val f = File(srcDir, att.mediaName)
-                    if (f.exists()) f.copyTo(File(dstDir, att.mediaName), overwrite = true)
+                    listOf(att.mediaName, att.rawName).filter { it.isNotBlank() }.forEach { name ->
+                        val f = File(srcDir, name)
+                        if (f.exists()) f.copyTo(File(dstDir, name), overwrite = true)
+                    }
                     att
                 })
             })
@@ -253,30 +255,28 @@ class ProjectRepository(
         _current.value?.takeIf { it.id == projectId }
             ?: _projects.value.firstOrNull { it.id == projectId }
 
-    /** 只有一轮发送成功后才落盘：没有活动会话时新建，失败则完全不留痕。 */
-    fun appendTurn(
-        projectId: String,
-        turnMessages: List<ChatMessage>,
-        compactionSummary: String,
-        compactedThroughId: String?
-    ) {
-        if (turnMessages.isEmpty()) return
-        val p = projectById(projectId) ?: return
+    private fun conversationTitle(userMessage: ChatMessage): String {
+        val text = userMessage.content.trim().replace("\n", " ").take(18)
+        if (text.isNotBlank()) return text
+        return when {
+            userMessage.attachments.any { it.isDocument } -> "文档对话"
+            userMessage.attachments.isNotEmpty() -> "图片对话"
+            else -> "新对话"
+        }
+    }
+
+    /** 用户消息发出即落盘；编辑上一条时先移除原问答，再写入新的用户消息。返回会话 id。 */
+    fun persistUserMessage(projectId: String, userMessage: ChatMessage, replaceLast: Boolean): String? {
+        val p = projectById(projectId) ?: return null
         val now = System.currentTimeMillis()
         val active = p.activeConversation
         if (active == null) {
-            val firstUser = turnMessages.firstOrNull { it.role == "user" }
-            val title = firstUser?.content?.trim()?.replace("\n", " ")?.take(18)
-                ?.ifBlank { if (firstUser.attachments.isNotEmpty()) "图片对话" else "新对话" }
-                ?: "新对话"
-            val (summary, through) = validateCompaction(turnMessages, compactionSummary, compactedThroughId)
+            if (replaceLast) return null
             val conv = Conversation(
-                title = title,
+                title = conversationTitle(userMessage),
                 createdAt = now,
                 updatedAt = now,
-                messages = turnMessages,
-                compactionSummary = summary,
-                compactedThroughId = through
+                messages = listOf(userMessage)
             )
             edit(projectId) {
                 it.copy(
@@ -284,25 +284,63 @@ class ProjectRepository(
                     activeConversationId = conv.id
                 )
             }
+            return conv.id
+        }
+        val base = if (replaceLast) {
+            val lastUserIndex = active.messages.indexOfLast { it.role == "user" }
+            if (lastUserIndex < 0) active.messages else active.messages.take(lastUserIndex)
         } else {
-            val newMessages = active.messages + turnMessages
-            val (summary, through) = validateCompaction(newMessages, compactionSummary, compactedThroughId)
-            edit(projectId) { proj ->
-                proj.copy(
-                    conversations = proj.conversations.map { c ->
-                        if (c.id == active.id) c.copy(
-                            messages = newMessages,
-                            updatedAt = now,
-                            compactionSummary = summary,
-                            compactedThroughId = through
-                        ) else c
-                    }
-                )
-            }
+            active.messages
+        }
+        val newMessages = base + userMessage
+        val (summary, through) = if (replaceLast) {
+            validateCompaction(newMessages, active.compactionSummary, active.compactedThroughId)
+        } else {
+            active.compactionSummary to active.compactedThroughId
+        }
+        edit(projectId) { proj ->
+            proj.copy(
+                conversations = proj.conversations.map { c ->
+                    if (c.id == active.id) c.copy(
+                        messages = newMessages,
+                        updatedAt = now,
+                        compactionSummary = summary,
+                        compactedThroughId = through
+                    ) else c
+                }
+            )
+        }
+        return active.id
+    }
+
+    /** 本轮执行完成后，把技能、工具展示行与最终回复追加到当前会话（用户消息已提前落盘）。 */
+    fun appendTurnTail(
+        projectId: String,
+        tailMessages: List<ChatMessage>,
+        compactionSummary: String,
+        compactedThroughId: String?
+    ) {
+        if (tailMessages.isEmpty()) return
+        val p = projectById(projectId) ?: return
+        val active = p.activeConversation ?: return
+        val now = System.currentTimeMillis()
+        val newMessages = active.messages + tailMessages
+        val (summary, through) = validateCompaction(newMessages, compactionSummary, compactedThroughId)
+        edit(projectId) { proj ->
+            proj.copy(
+                conversations = proj.conversations.map { c ->
+                    if (c.id == active.id) c.copy(
+                        messages = newMessages,
+                        updatedAt = now,
+                        compactionSummary = summary,
+                        compactedThroughId = through
+                    ) else c
+                }
+            )
         }
     }
 
-    /** 重新生成或编辑上一条后，用新的一轮替换最后一条用户消息及其后续内容。 */
+    /** 编辑上一条或重新生成成功后，用新的一轮替换最后一条用户消息及其后续内容。 */
     fun replaceLastExchange(
         projectId: String,
         turnMessages: List<ChatMessage>,
@@ -328,6 +366,43 @@ class ProjectRepository(
         }
     }
 
+    /** 文档在执行链路解析完成后，更新已落盘用户消息里的附件元数据。 */
+    fun updateMessageAttachments(projectId: String, messageId: String, attachments: List<ChatAttachment>) {
+        val p = projectById(projectId) ?: return
+        if (p.conversations.none { c -> c.messages.any { it.id == messageId } }) return
+        val now = System.currentTimeMillis()
+        edit(projectId) { proj ->
+            proj.copy(conversations = proj.conversations.map { c ->
+                if (c.messages.none { it.id == messageId }) c else c.copy(
+                    messages = c.messages.map { m ->
+                        if (m.id == messageId) m.copy(attachments = attachments) else m
+                    },
+                    updatedAt = now
+                )
+            })
+        }
+    }
+
+    /** Agent 新建并切换到新画布后，把源画布上提前落盘的用户消息撤回（会话为本次新建则整体删除）。 */
+    fun revertPersistedUser(projectId: String, messageId: String, dropConversation: Boolean) {
+        val p = projectById(projectId) ?: return
+        val conv = p.conversations.firstOrNull { c -> c.messages.any { it.id == messageId } } ?: return
+        if (dropConversation) {
+            edit(projectId) { proj ->
+                proj.copy(
+                    conversations = proj.conversations.filterNot { it.id == conv.id },
+                    activeConversationId = if (proj.activeConversationId == conv.id) null else proj.activeConversationId
+                )
+            }
+        } else {
+            edit(projectId) { proj ->
+                proj.copy(conversations = proj.conversations.map { c ->
+                    if (c.id == conv.id) c.copy(messages = c.messages.filterNot { it.id == messageId }) else c
+                })
+            }
+        }
+    }
+
     private fun validateCompaction(
         messages: List<ChatMessage>,
         summary: String,
@@ -345,8 +420,10 @@ class ProjectRepository(
             val dstDir = store.mediaDir(targetProjectId)
             conversation.copy(messages = conversation.messages.map { m ->
                 m.copy(attachments = m.attachments.map { att ->
-                    val src = File(srcDir, att.mediaName)
-                    if (src.exists()) runCatching { src.copyTo(File(dstDir, att.mediaName), overwrite = true) }
+                    listOf(att.mediaName, att.rawName).filter { it.isNotBlank() }.forEach { name ->
+                        val src = File(srcDir, name)
+                        if (src.exists()) runCatching { src.copyTo(File(dstDir, name), overwrite = true) }
+                    }
                     att
                 })
             })
@@ -366,8 +443,10 @@ class ProjectRepository(
             val srcDir = store.mediaDir(srcProjectId)
             val dstDir = store.mediaDir(targetProjectId)
             attachments.forEach { att ->
-                val src = File(srcDir, att.mediaName)
-                if (src.exists()) runCatching { src.copyTo(File(dstDir, att.mediaName), overwrite = true) }
+                listOf(att.mediaName, att.rawName).filter { it.isNotBlank() }.forEach { name ->
+                    val src = File(srcDir, name)
+                    if (src.exists()) runCatching { src.copyTo(File(dstDir, name), overwrite = true) }
+                }
             }
         }
     }
@@ -438,23 +517,54 @@ class ProjectRepository(
         return ChatAttachment(file.name, mime, opts.outWidth, opts.outHeight)
     }
 
-    /** 读取文档文件名用于解析中的占位展示。 */
+    /** 读取文档文件名用于输入区占位展示。 */
     fun documentDisplayName(uri: Uri): String = DocumentParser.inspect(context, uri).displayName
 
-    /** 解析上传文档（PDF / DOCX / MD / TXT），只把解析后的 Markdown 文本落到项目媒体目录。 */
-    suspend fun importDocumentAttachment(uri: Uri): ChatAttachment? {
+    /** 选中文档时只复制原文件并登记为待解析，真正的解析放在 Agent 执行链路里。 */
+    suspend fun importDocumentDraft(uri: Uri): ChatAttachment? {
         val p = _current.value ?: return null
         val meta = DocumentParser.inspect(context, uri)
-        val parsed = DocumentParser.parse(context, uri, settingsStore.value, meta)
-        val mediaName = "${UUID.randomUUID().toString().take(8)}.md"
-        store.saveMedia(p.id, mediaName, parsed.text.toByteArray(Charsets.UTF_8))
+        DocumentParser.ensureSupported(meta)
+        val rawName = "raw-${UUID.randomUUID().toString().take(8)}.${meta.ext}"
+        val target = File(store.mediaDir(p.id), rawName)
+        withContext(Dispatchers.IO) {
+            DocumentParser.copyToFile(context, uri, target)
+        }
         return ChatAttachment(
+            mediaName = "",
+            mime = meta.mime,
+            kind = "document",
+            fileName = meta.displayName,
+            state = ChatAttachment.STATE_PENDING,
+            rawName = rawName
+        )
+    }
+
+    /** Agent 执行链路中解析待处理文档（PDF / DOCX / MD / TXT），保存解析后的 Markdown 文本并清理原文件。 */
+    suspend fun parseDocumentAttachment(projectId: String, att: ChatAttachment): ChatAttachment {
+        if (!att.isDocument || att.state == ChatAttachment.STATE_READY) return att
+        val rawName = att.rawName
+        val rawFile = store.mediaFile(projectId, rawName)?.takeIf { it.exists() }
+            ?: throw IllegalStateException("原始文件不存在，请重新上传")
+        val ext = rawName.substringAfterLast('.', "").lowercase()
+            .ifBlank { att.fileName.substringAfterLast('.', "").lowercase() }
+        val meta = DocumentParser.FileMeta(
+            displayName = att.fileName.ifBlank { "未命名文档" },
+            mime = att.mime,
+            ext = ext
+        )
+        val parsed = DocumentParser.parse(context, Uri.fromFile(rawFile), settingsStore.value, meta)
+        val mediaName = "${UUID.randomUUID().toString().take(8)}.md"
+        store.saveMedia(projectId, mediaName, parsed.text.toByteArray(Charsets.UTF_8))
+        runCatching { rawFile.delete() }
+        return att.copy(
             mediaName = mediaName,
             mime = parsed.mime,
-            kind = "document",
-            fileName = parsed.displayName,
+            fileName = parsed.displayName.ifBlank { att.fileName },
             chars = parsed.text.length,
-            truncated = parsed.truncated
+            truncated = parsed.truncated,
+            state = ChatAttachment.STATE_READY,
+            rawName = ""
         )
     }
 

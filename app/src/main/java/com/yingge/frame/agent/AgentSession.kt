@@ -19,8 +19,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * Agent 会话与运行状态挂在应用级：离开 Agent 页面后编排继续在后台执行，
- * 再进入页面能看到进行中的用户消息、实时工具调用与最终结果。
+ * Agent 会话与运行状态挂在应用级：离开 Agent 页面后编排继续在后台执行。
+ * 用户消息发出即落盘并清空输入区；文档解析作为执行链路第一步，解析完成后再调用模型。
  */
 class AgentSession(
     private val repo: ProjectRepository,
@@ -44,29 +44,31 @@ class AgentSession(
     private val _attachments = MutableStateFlow<List<ChatAttachment>>(emptyList())
     val attachments: StateFlow<List<ChatAttachment>> = _attachments.asStateFlow()
 
-    data class ParsingDoc(val id: String, val name: String)
+    data class ImportingDoc(val id: String, val name: String)
 
-    /** 正在解析（主要是 PDF 云端解析）的文档，解析完成前不可发送。 */
-    private val _parsingDocs = MutableStateFlow<List<ParsingDoc>>(emptyList())
-    val parsingDocs: StateFlow<List<ParsingDoc>> = _parsingDocs.asStateFlow()
+    /** 正在把选中文档复制到本地项目目录（仅本地复制，发送前不做云端解析）。 */
+    private val _importingDocs = MutableStateFlow<List<ImportingDoc>>(emptyList())
+    val importingDocs: StateFlow<List<ImportingDoc>> = _importingDocs.asStateFlow()
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    /** 正在发送的用户消息：立即显示在对话里，但成功前不落盘。 */
-    private val _pendingUser = MutableStateFlow<ChatMessage?>(null)
-    val pendingUser: StateFlow<ChatMessage?> = _pendingUser.asStateFlow()
-
-    /** 本轮正在执行的工具调用，用于后台运行期间实时展示。 */
+    /** 本轮正在执行的工具调用与文档解析步骤，用于后台运行期间实时展示。 */
     private val _liveTools = MutableStateFlow<List<ChatMessage>>(emptyList())
     val liveTools: StateFlow<List<ChatMessage>> = _liveTools.asStateFlow()
 
-    /** 正在编辑上一条用户消息：发送成功后替换原来的那一轮。 */
+    /** 执行链路当前正在做的事（如解析文档），展示在思考状态行。 */
+    private val _liveNote = MutableStateFlow<String?>(null)
+    val liveNote: StateFlow<String?> = _liveNote.asStateFlow()
+
+    /** 正在编辑上一条用户消息：发送后替换原来的那一轮。 */
     private val _editingLast = MutableStateFlow(false)
     val editingLast: StateFlow<Boolean> = _editingLast.asStateFlow()
 
     private val _editText = MutableStateFlow<String?>(null)
     val editText: StateFlow<String?> = _editText.asStateFlow()
+
+    private enum class TurnMode { AppendTail, ReplaceLast }
 
     private var job: Job? = null
     private var turnSeq = 0
@@ -90,7 +92,7 @@ class AgentSession(
         }
     }
 
-    /** 上传并解析文档（PDF / DOCX / MD / TXT）；PDF 需要联网调用百炼解析。 */
+    /** 选中文档：只复制原文件并立即挂到输入区，发送后在 Agent 执行链路里解析。 */
     fun attachDocument(uri: Uri) {
         val epoch = attachEpoch
         scope.launch {
@@ -98,9 +100,9 @@ class AgentSession(
                 .orEmpty().ifBlank { "文档" }
             if (epoch != attachEpoch) return@launch
             val pid = UUID.randomUUID().toString()
-            _parsingDocs.value = _parsingDocs.value + ParsingDoc(pid, label)
+            _importingDocs.value = _importingDocs.value + ImportingDoc(pid, label)
             try {
-                val att = repo.importDocumentAttachment(uri)
+                val att = repo.importDocumentDraft(uri)
                 if (att != null && epoch == attachEpoch) {
                     _attachments.value = _attachments.value + att
                     _error.value = null
@@ -109,16 +111,18 @@ class AgentSession(
                 throw e
             } catch (e: Exception) {
                 if (epoch == attachEpoch) {
-                    _error.value = "文档解析失败：${e.message ?: "未知错误"}"
+                    _error.value = "文档添加失败：${e.message ?: "未知错误"}"
                 }
             } finally {
-                _parsingDocs.value = _parsingDocs.value.filterNot { it.id == pid }
+                _importingDocs.value = _importingDocs.value.filterNot { it.id == pid }
             }
         }
     }
 
-    fun removeAttachment(mediaName: String) {
-        _attachments.value = _attachments.value.filterNot { it.mediaName == mediaName }
+    fun removeAttachment(key: String) {
+        _attachments.value = _attachments.value.filterNot {
+            it.identity == key || it.mediaName == key || it.rawName == key
+        }
     }
 
     fun dismissError() {
@@ -133,7 +137,7 @@ class AgentSession(
         val prompt = text.trim()
         val files = _attachments.value
         if ((prompt.isEmpty() && files.isEmpty()) || _running.value) return
-        if (_parsingDocs.value.isNotEmpty()) return
+        if (_importingDocs.value.isNotEmpty()) return
         val effectivePrompt = if (prompt.isEmpty() && files.any { it.isDocument }) {
             "请阅读并解析这份文档，概括主要内容。"
         } else prompt
@@ -153,15 +157,25 @@ class AgentSession(
                 ContextAssembler.environmentContext(project, deviceEnvironment.snapshot())
             )
         )
+        val createdConversation = !replaceLast && project.activeConversation == null
+        if (repo.persistUserMessage(project.id, userMessage, replaceLast) == null) return
+
+        // 发送即清空输入区，消息已落盘并出现在对话流里，不再等待 Agent 返回。
+        attachEpoch++
+        _importingDocs.value = emptyList()
+        _attachments.value = emptyList()
+        _editingLast.value = false
+        _editText.value = null
+        _error.value = null
         launchTurn(
             projectId = project.id,
             priorMessages = history,
             compactionSummary = compact.first,
             compactedThroughId = compact.second,
-            replaceLast = replaceLast,
+            mode = TurnMode.AppendTail,
             userMessage = userMessage,
-            optimistic = !replaceLast,
-            skillId = _skillId.value
+            skillId = _skillId.value,
+            dropSourceConversationOnSwitch = createdConversation
         )
     }
 
@@ -187,9 +201,8 @@ class AgentSession(
             priorMessages = history,
             compactionSummary = compact.first,
             compactedThroughId = compact.second,
-            replaceLast = true,
+            mode = TurnMode.ReplaceLast,
             userMessage = userMessage,
-            optimistic = false,
             skillId = _skillId.value
         )
     }
@@ -210,7 +223,11 @@ class AgentSession(
         if (_running.value) return
         val lastUser = repo.current.value?.messages?.lastOrNull { it.role == "user" } ?: return
         _editingLast.value = true
-        _attachments.value = lastUser.attachments
+        _attachments.value = lastUser.attachments.map { att ->
+            if (att.isDocument && att.state != ChatAttachment.STATE_READY) {
+                att.copy(state = ChatAttachment.STATE_PENDING)
+            } else att
+        }
         _editText.value = lastUser.content
         _error.value = null
     }
@@ -227,21 +244,29 @@ class AgentSession(
         priorMessages: List<ChatMessage>,
         compactionSummary: String,
         compactedThroughId: String?,
-        replaceLast: Boolean,
+        mode: TurnMode,
         userMessage: ChatMessage,
-        optimistic: Boolean,
-        skillId: String?
+        skillId: String?,
+        dropSourceConversationOnSwitch: Boolean = false
     ) {
         _running.value = true
         _runProjectId.value = projectId
         _error.value = null
         _liveTools.value = emptyList()
-        if (optimistic) _pendingUser.value = userMessage
+        _liveNote.value = null
         val startedAt = System.currentTimeMillis()
         val turn = ++turnSeq
         job = scope.launch {
-            val toolEvents = mutableListOf<ChatMessage>()
+            val liveEvents = mutableListOf<ChatMessage>()
+            fun emitLive(msg: ChatMessage) {
+                liveEvents.add(msg)
+                _liveTools.value = liveEvents.toList()
+            }
             try {
+                // 执行链路第一步：解析本轮携带的文档（本地解析 / 云端 PDF 理解）
+                val (effectiveUser, docTools) = prepareDocuments(projectId, userMessage) { emitLive(it) }
+                _liveNote.value = null
+
                 val skill = skillId?.let { id ->
                     skillStore.byId(id)?.takeIf { it.installed }
                 }
@@ -250,10 +275,10 @@ class AgentSession(
                     priorMessages = priorMessages,
                     compactionSummary = compactionSummary,
                     compactedThroughId = compactedThroughId,
-                    userMessage = userMessage,
+                    userMessage = effectiveUser,
                     skill = skill
                 ) { event ->
-                    toolEvents.add(
+                    emitLive(
                         ChatMessage(
                             role = "tool",
                             content = event.summary,
@@ -261,50 +286,102 @@ class AgentSession(
                             toolState = if (event.ok) "done" else "error"
                         )
                     )
-                    _liveTools.value = toolEvents.toList()
                     if (event.projectId != null) _runProjectId.value = event.projectId
                 }
                 val targetProjectId = result.projectId
-                if (targetProjectId != projectId) {
-                    repo.copyAttachmentsToProject(projectId, targetProjectId, userMessage.attachments)
-                }
-                // 只有模型成功返回后才创建/替换/续写会话
-                if (replaceLast) {
+                if (mode == TurnMode.ReplaceLast) {
+                    val ordered = result.turnMessages.toMutableList()
+                    val userIdx = ordered.indexOfFirst { it.id == effectiveUser.id }
+                    if (userIdx >= 0) ordered.addAll(userIdx + 1, docTools) else ordered.addAll(0, docTools)
                     repo.replaceLastExchange(
                         targetProjectId,
-                        result.turnMessages,
+                        ordered,
                         result.compactionSummary,
                         result.compactedThroughId
                     )
                 } else {
-                    repo.appendTurn(
+                    if (targetProjectId != projectId) {
+                        repo.copyAttachmentsToProject(projectId, targetProjectId, effectiveUser.attachments)
+                        repo.revertPersistedUser(projectId, effectiveUser.id, dropSourceConversationOnSwitch)
+                    }
+                    val engineTail = result.turnMessages.filterNot { it.id == effectiveUser.id }
+                    val tail = engineTail.filter { it.role == "skill" } +
+                        docTools +
+                        engineTail.filterNot { it.role == "skill" }
+                    repo.appendTurnTail(
                         targetProjectId,
-                        result.turnMessages,
+                        tail,
                         result.compactionSummary,
                         result.compactedThroughId
                     )
                 }
-                _attachments.value = emptyList()
-                _pendingUser.value = null
                 _editingLast.value = false
                 _liveTools.value = emptyList()
+                _liveNote.value = null
                 autoRunPendingNodes(targetProjectId, startedAt)
             } catch (e: CancellationException) {
+                _liveNote.value = null
                 throw e
             } catch (e: Exception) {
-                // 发送失败不落盘，只显示临时错误
-                _pendingUser.value = null
                 _editingLast.value = false
                 _liveTools.value = emptyList()
+                _liveNote.value = null
                 _error.value = "没能完成：${e.message ?: "未知错误"}\n\n检查网络或到「设置」确认 API Key。"
             } finally {
                 if (turn == turnSeq) {
                     _running.value = false
                     _runProjectId.value = null
                     job = null
+                    _liveNote.value = null
                 }
             }
         }
+    }
+
+    /** 解析本轮用户消息里尚未解析的文档，并把解析结果写回已落盘的用户消息。 */
+    private suspend fun prepareDocuments(
+        projectId: String,
+        message: ChatMessage,
+        onTool: (ChatMessage) -> Unit
+    ): Pair<ChatMessage, List<ChatMessage>> {
+        if (message.attachments.none { it.isDocument && it.state != ChatAttachment.STATE_READY }) {
+            return message to emptyList()
+        }
+        val attachments = message.attachments.toMutableList()
+        val toolMessages = mutableListOf<ChatMessage>()
+        for (i in attachments.indices) {
+            val att = attachments[i]
+            if (!att.isDocument || att.state == ChatAttachment.STATE_READY) continue
+            val label = att.fileName.ifBlank { "未命名文档" }
+            _liveNote.value = "正在解析文档：$label…"
+            val updated = try {
+                repo.parseDocumentAttachment(projectId, att)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                attachments[i] = att.copy(state = ChatAttachment.STATE_ERROR)
+                repo.updateMessageAttachments(projectId, message.id, attachments.toList())
+                _liveNote.value = null
+                throw IllegalStateException("文档解析失败（$label）：${e.message ?: "未知错误"}")
+            }
+            attachments[i] = updated
+            repo.updateMessageAttachments(projectId, message.id, attachments.toList())
+            val toolMsg = ChatMessage(
+                role = "tool",
+                content = buildString {
+                    append("已读取 ${updated.fileName.ifBlank { "文档" }}")
+                    if (updated.chars > 0) {
+                        append("（${updated.chars} 字${if (updated.truncated) "，已截断" else ""}）")
+                    }
+                },
+                toolName = "parse_document",
+                toolState = "done"
+            )
+            toolMessages.add(toolMsg)
+            onTool(toolMsg)
+        }
+        _liveNote.value = null
+        return message.copy(attachments = attachments.toList()) to toolMessages
     }
 
     /** Agent 本轮创建、带提示词但还没运行的节点，补一刀让画布真的动起来。 */
@@ -324,9 +401,9 @@ class AgentSession(
         job = null
         _running.value = false
         _runProjectId.value = null
-        _pendingUser.value = null
         _editingLast.value = false
         _liveTools.value = emptyList()
+        _liveNote.value = null
         val msg = ChatMessage(role = "assistant", content = "已停止本次编排。画布上已开始的任务可以在节点上单独停止。")
         val current = repo.current.value
         if (current != null && current.activeConversation != null) {
@@ -338,13 +415,13 @@ class AgentSession(
 
     private fun resetComposer() {
         attachEpoch++
-        _parsingDocs.value = emptyList()
+        _importingDocs.value = emptyList()
         _attachments.value = emptyList()
         _error.value = null
-        _pendingUser.value = null
         _editingLast.value = false
         _editText.value = null
         _liveTools.value = emptyList()
+        _liveNote.value = null
     }
 
     fun newConversation() {

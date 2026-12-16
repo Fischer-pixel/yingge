@@ -204,9 +204,18 @@ data class ChatAttachment(
     /** 解析后正文字符数（文档） */
     val chars: Int = 0,
     /** 是否因长度上限被截断（文档） */
-    val truncated: Boolean = false
+    val truncated: Boolean = false,
+    /** 文档解析状态：pending 待解析 / ready 已解析 / error 解析失败；旧数据缺省 ready */
+    val state: String = STATE_READY,
+    /** 待解析文档的原始上传文件名（项目媒体目录内），解析成功后清空并删除原文件 */
+    val rawName: String = ""
 ) {
     val isDocument: Boolean get() = kind == "document"
+
+    val isReady: Boolean get() = !isDocument || state == STATE_READY
+
+    /** 附件在当前消息/输入区里的唯一标识：已解析文档用 Markdown 文件名，待解析用原始文件名。 */
+    val identity: String get() = mediaName.ifBlank { rawName }
 
     fun toJson(): JSONObject = JSONObject()
         .put("mediaName", mediaName)
@@ -217,8 +226,14 @@ data class ChatAttachment(
         .put("fileName", fileName)
         .put("chars", chars)
         .put("truncated", truncated)
+        .put("state", state)
+        .put("rawName", rawName)
 
     companion object {
+        const val STATE_PENDING = "pending"
+        const val STATE_READY = "ready"
+        const val STATE_ERROR = "error"
+
         fun fromJson(o: JSONObject): ChatAttachment {
             val mime = o.optString("mime", "image/jpeg")
             val kind = o.optString("kind").ifBlank {
@@ -232,7 +247,9 @@ data class ChatAttachment(
                 kind = kind,
                 fileName = o.optString("fileName"),
                 chars = o.optInt("chars"),
-                truncated = o.optBoolean("truncated", false)
+                truncated = o.optBoolean("truncated", false),
+                state = o.optString("state").ifBlank { STATE_READY },
+                rawName = o.optString("rawName")
             )
         }
     }
