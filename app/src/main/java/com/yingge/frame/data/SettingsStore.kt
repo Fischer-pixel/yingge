@@ -33,7 +33,8 @@ class SettingsStore(context: Context) {
             asrModel = prefs.getString("asr_model", null)
                 ?.takeUnless { it == "qwen3-asr-flash" }
                 ?: "qwen-audio-3.0-asr-flash",
-            agentContextMessages = prefs.getInt("agent_context_messages", 30).coerceIn(4, 200),
+            agentContextWindowTokens = prefs.getInt("agent_context_window_tokens", 400_000)
+                .coerceIn(200_000, 1_000_000),
             agentMaxOutputTokens = prefs.getInt("agent_max_output_tokens", 0).coerceIn(0, 64_000),
             agentToolRounds = prefs.getInt("agent_tool_rounds", 64).coerceIn(1, 200)
         )
@@ -49,7 +50,7 @@ class SettingsStore(context: Context) {
             .putString("video_model", s.videoModel.trim())
             .putString("tts_model", s.ttsModel.trim())
             .putString("asr_model", s.asrModel.trim())
-            .putInt("agent_context_messages", s.agentContextMessages.coerceIn(4, 200))
+            .putInt("agent_context_window_tokens", s.agentContextWindowTokens.coerceIn(200_000, 1_000_000))
             .putInt("agent_max_output_tokens", s.agentMaxOutputTokens.coerceIn(0, 64_000))
             .putInt("agent_tool_rounds", s.agentToolRounds.coerceIn(1, 200))
             .apply()

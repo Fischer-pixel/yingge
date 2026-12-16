@@ -215,13 +215,25 @@ data class ChatAttachment(
 
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
-    val role: String,               // user / assistant / tool
+    val role: String,               // user / assistant / tool / skill
     val content: String,
     val time: Long = System.currentTimeMillis(),
     val toolName: String? = null,
     val toolState: String? = null,  // running / done / error
-    val attachments: List<ChatAttachment> = emptyList()
+    val attachments: List<ChatAttachment> = emptyList(),
+    /** tool 消息对应的 tool_call id */
+    val toolCallId: String? = null,
+    /** assistant 消息的 tool_calls JSON 数组（原样回放） */
+    val toolCallsJson: String? = null,
+    /** 真正发给模型的内容（user 为信封、tool 为截断结果、skill 为 <skill_content>） */
+    val modelContent: String? = null,
+    /** 压缩时受保护保留的片段（如 SKILL.md 正文） */
+    val protected: Boolean = false
 ) {
+    /** 只有 tool_calls、没有正文的 assistant 中间消息不直接展示在对话流里 */
+    val hiddenInUi: Boolean
+        get() = role == "assistant" && content.isBlank() && !toolCallsJson.isNullOrBlank()
+
     fun toJson(): JSONObject {
         val att = JSONArray().also { arr -> attachments.forEach { arr.put(it.toJson()) } }
         return JSONObject()
@@ -232,6 +244,10 @@ data class ChatMessage(
             .put("toolName", toolName ?: JSONObject.NULL)
             .put("toolState", toolState ?: JSONObject.NULL)
             .put("attachments", att)
+            .put("toolCallId", toolCallId ?: JSONObject.NULL)
+            .put("toolCallsJson", toolCallsJson ?: JSONObject.NULL)
+            .put("modelContent", modelContent ?: JSONObject.NULL)
+            .put("protected", protected)
     }
 
     companion object {
@@ -247,7 +263,11 @@ data class ChatMessage(
                 time = o.optLong("time", System.currentTimeMillis()),
                 toolName = if (o.isNull("toolName")) null else o.optString("toolName"),
                 toolState = if (o.isNull("toolState")) null else o.optString("toolState"),
-                attachments = att
+                attachments = att,
+                toolCallId = if (o.isNull("toolCallId")) null else o.optString("toolCallId"),
+                toolCallsJson = if (o.isNull("toolCallsJson")) null else o.optString("toolCallsJson"),
+                modelContent = if (o.isNull("modelContent")) null else o.optString("modelContent"),
+                protected = o.optBoolean("protected", false)
             )
         }
     }
@@ -258,7 +278,11 @@ data class Conversation(
     val title: String = "新对话",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val messages: List<ChatMessage> = emptyList()
+    val messages: List<ChatMessage> = emptyList(),
+    /** 较早历史压缩后的摘要（原始消息仍完整保存在 messages 中） */
+    val compactionSummary: String = "",
+    /** 摘要覆盖到的最后一条消息 id；为 null 表示尚未压缩 */
+    val compactedThroughId: String? = null
 ) {
     fun toJson(): JSONObject {
         val arr = JSONArray().also { a -> messages.forEach { a.put(it.toJson()) } }
@@ -268,6 +292,8 @@ data class Conversation(
             .put("createdAt", createdAt)
             .put("updatedAt", updatedAt)
             .put("messages", arr)
+            .put("compactionSummary", compactionSummary)
+            .put("compactedThroughId", compactedThroughId ?: JSONObject.NULL)
     }
 
     companion object {
@@ -281,7 +307,9 @@ data class Conversation(
                 title = o.optString("title", "对话"),
                 createdAt = o.optLong("createdAt", System.currentTimeMillis()),
                 updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
-                messages = messages
+                messages = messages,
+                compactionSummary = o.optString("compactionSummary"),
+                compactedThroughId = if (o.isNull("compactedThroughId")) null else o.optString("compactedThroughId").ifEmpty { null }
             )
         }
     }
@@ -431,8 +459,8 @@ data class AppSettings(
     val videoModel: String = "wan3.0-video",
     val ttsModel: String = "qwen-audio-3.0-tts-plus",
     val asrModel: String = "qwen-audio-3.0-asr-flash",
-    /** 历史对话最多保留的消息条数，超出后较早部分自动压缩为摘要 */
-    val agentContextMessages: Int = 30,
+    /** Agent 的 token 级上下文窗口（200k–1M，默认 400k），压力触发自动压缩 */
+    val agentContextWindowTokens: Int = 400_000,
     /** 单次回复 max_tokens，0 表示不传、沿用模型默认上限 */
     val agentMaxOutputTokens: Int = 0,
     /** 单轮对话内最多执行多少轮工具调用 */

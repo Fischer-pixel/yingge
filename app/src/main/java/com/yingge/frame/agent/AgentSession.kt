@@ -3,6 +3,7 @@ package com.yingge.frame.agent
 import android.net.Uri
 import com.yingge.frame.data.ChatAttachment
 import com.yingge.frame.data.ChatMessage
+import com.yingge.frame.data.Conversation
 import com.yingge.frame.data.NodeStatus
 import com.yingge.frame.data.NodeType
 import com.yingge.frame.data.ProjectRepository
@@ -101,12 +102,21 @@ class AgentSession(
         val replaceLast = _editingLast.value && lastUserIndex >= 0
         // 编辑上一条时，把原来的那一轮从上下文里去掉，再发送新的内容。
         val history = if (replaceLast) messages.take(lastUserIndex) else messages
-        val userMessage = ChatMessage(role = "user", content = prompt, attachments = files)
+        val compact = compactionFor(project.activeConversation, history)
+        val userMessage = ChatMessage(
+            role = "user",
+            content = prompt,
+            attachments = files,
+            modelContent = ContextAssembler.userEnvelope(
+                prompt,
+                ContextAssembler.environmentContext(project)
+            )
+        )
         launchTurn(
             projectId = project.id,
-            prompt = prompt,
-            files = files,
-            history = history,
+            priorMessages = history,
+            compactionSummary = compact.first,
+            compactedThroughId = compact.second,
             replaceLast = replaceLast,
             userMessage = userMessage,
             optimistic = !replaceLast,
@@ -117,21 +127,41 @@ class AgentSession(
     /** 重新生成最近一条助手回复，替换最后的一轮问答。 */
     fun regenerate() {
         if (_running.value) return
-        val messages = repo.current.value?.messages ?: return
+        val project = repo.current.value ?: return
+        val messages = project.messages
         val lastUserIndex = messages.indexOfLast { it.role == "user" }
         if (lastUserIndex < 0) return
         val lastUser = messages[lastUserIndex]
+        val history = messages.take(lastUserIndex)
+        val compact = compactionFor(project.activeConversation, history)
         _error.value = null
+        val userMessage = lastUser.copy(
+            modelContent = ContextAssembler.userEnvelope(
+                lastUser.content,
+                ContextAssembler.environmentContext(project)
+            )
+        )
         launchTurn(
-            projectId = repo.current.value?.id ?: return,
-            prompt = lastUser.content,
-            files = lastUser.attachments,
-            history = messages.take(lastUserIndex),
+            projectId = project.id,
+            priorMessages = history,
+            compactionSummary = compact.first,
+            compactedThroughId = compact.second,
             replaceLast = true,
-            userMessage = lastUser,
+            userMessage = userMessage,
             optimistic = false,
             skillId = _skillId.value
         )
+    }
+
+    /** 若压缩检查点已被编辑/重生成移除，则丢弃失效摘要，避免引用不存在的边界。 */
+    private fun compactionFor(
+        conversation: Conversation?,
+        history: List<ChatMessage>
+    ): Pair<String, String?> {
+        val summary = conversation?.compactionSummary.orEmpty()
+        val through = conversation?.compactedThroughId
+        if (summary.isBlank() || through.isNullOrBlank()) return "" to null
+        return if (history.any { it.id == through }) summary to through else "" to null
     }
 
     /** 进入编辑上一条：把文案与附件放回输入区，发送后替换原问答。 */
@@ -153,9 +183,9 @@ class AgentSession(
 
     private fun launchTurn(
         projectId: String,
-        prompt: String,
-        files: List<ChatAttachment>,
-        history: List<ChatMessage>,
+        priorMessages: List<ChatMessage>,
+        compactionSummary: String,
+        compactedThroughId: String?,
         replaceLast: Boolean,
         userMessage: ChatMessage,
         optimistic: Boolean,
@@ -171,12 +201,15 @@ class AgentSession(
         job = scope.launch {
             val toolEvents = mutableListOf<ChatMessage>()
             try {
-                val skill = skillId?.let { skillStore.byId(it) }
+                val skill = skillId?.let { id ->
+                    skillStore.byId(id)?.takeIf { it.installed }
+                }
                 val result = engine.run(
                     projectId = projectId,
-                    userText = prompt,
-                    userAttachments = files,
-                    history = history,
+                    priorMessages = priorMessages,
+                    compactionSummary = compactionSummary,
+                    compactedThroughId = compactedThroughId,
+                    userMessage = userMessage,
                     skill = skill
                 ) { event ->
                     toolEvents.add(
@@ -190,16 +223,25 @@ class AgentSession(
                     _liveTools.value = toolEvents.toList()
                     if (event.projectId != null) _runProjectId.value = event.projectId
                 }
-                val assistant = ChatMessage(role = "assistant", content = result.text)
                 val targetProjectId = result.projectId
                 if (targetProjectId != projectId) {
                     repo.copyAttachmentsToProject(projectId, targetProjectId, userMessage.attachments)
                 }
                 // 只有模型成功返回后才创建/替换/续写会话
                 if (replaceLast) {
-                    repo.replaceLastExchange(targetProjectId, userMessage, toolEvents, assistant)
+                    repo.replaceLastExchange(
+                        targetProjectId,
+                        result.turnMessages,
+                        result.compactionSummary,
+                        result.compactedThroughId
+                    )
                 } else {
-                    repo.appendTurn(targetProjectId, userMessage, toolEvents, assistant)
+                    repo.appendTurn(
+                        targetProjectId,
+                        result.turnMessages,
+                        result.compactionSummary,
+                        result.compactedThroughId
+                    )
                 }
                 _attachments.value = emptyList()
                 _pendingUser.value = null

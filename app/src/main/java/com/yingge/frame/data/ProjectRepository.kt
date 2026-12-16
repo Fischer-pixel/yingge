@@ -233,18 +233,29 @@ class ProjectRepository(
             ?: _projects.value.firstOrNull { it.id == projectId }
 
     /** 只有一轮发送成功后才落盘：没有活动会话时新建，失败则完全不留痕。 */
-    fun appendTurn(projectId: String, user: ChatMessage, tools: List<ChatMessage>, assistant: ChatMessage) {
+    fun appendTurn(
+        projectId: String,
+        turnMessages: List<ChatMessage>,
+        compactionSummary: String,
+        compactedThroughId: String?
+    ) {
+        if (turnMessages.isEmpty()) return
         val p = projectById(projectId) ?: return
         val now = System.currentTimeMillis()
         val active = p.activeConversation
         if (active == null) {
-            val title = user.content.trim().replace("\n", " ").take(18)
-                .ifBlank { if (user.attachments.isNotEmpty()) "图片对话" else "新对话" }
+            val firstUser = turnMessages.firstOrNull { it.role == "user" }
+            val title = firstUser?.content?.trim()?.replace("\n", " ")?.take(18)
+                ?.ifBlank { if (firstUser.attachments.isNotEmpty()) "图片对话" else "新对话" }
+                ?: "新对话"
+            val (summary, through) = validateCompaction(turnMessages, compactionSummary, compactedThroughId)
             val conv = Conversation(
                 title = title,
                 createdAt = now,
                 updatedAt = now,
-                messages = listOf(user) + tools + assistant
+                messages = turnMessages,
+                compactionSummary = summary,
+                compactedThroughId = through
             )
             edit(projectId) {
                 it.copy(
@@ -253,12 +264,16 @@ class ProjectRepository(
                 )
             }
         } else {
+            val newMessages = active.messages + turnMessages
+            val (summary, through) = validateCompaction(newMessages, compactionSummary, compactedThroughId)
             edit(projectId) { proj ->
                 proj.copy(
                     conversations = proj.conversations.map { c ->
                         if (c.id == active.id) c.copy(
-                            messages = c.messages + user + tools + assistant,
-                            updatedAt = now
+                            messages = newMessages,
+                            updatedAt = now,
+                            compactionSummary = summary,
+                            compactedThroughId = through
                         ) else c
                     }
                 )
@@ -267,18 +282,38 @@ class ProjectRepository(
     }
 
     /** 重新生成或编辑上一条后，用新的一轮替换最后一条用户消息及其后续内容。 */
-    fun replaceLastExchange(projectId: String, user: ChatMessage, tools: List<ChatMessage>, assistant: ChatMessage) {
+    fun replaceLastExchange(
+        projectId: String,
+        turnMessages: List<ChatMessage>,
+        compactionSummary: String,
+        compactedThroughId: String?
+    ) {
         val p = projectById(projectId) ?: return
         val active = p.activeConversation ?: return
         val idx = active.messages.indexOfLast { it.role == "user" }
         if (idx < 0) return
         val now = System.currentTimeMillis()
-        val newMessages = active.messages.take(idx) + user + tools + assistant
+        val newMessages = active.messages.take(idx) + turnMessages
+        val (summary, through) = validateCompaction(newMessages, compactionSummary, compactedThroughId)
         edit(projectId) { proj ->
             proj.copy(conversations = proj.conversations.map { c ->
-                if (c.id == active.id) c.copy(messages = newMessages, updatedAt = now) else c
+                if (c.id == active.id) c.copy(
+                    messages = newMessages,
+                    updatedAt = now,
+                    compactionSummary = summary,
+                    compactedThroughId = through
+                ) else c
             })
         }
+    }
+
+    private fun validateCompaction(
+        messages: List<ChatMessage>,
+        summary: String,
+        through: String?
+    ): Pair<String, String?> {
+        if (summary.isBlank() || through.isNullOrBlank()) return "" to null
+        return if (messages.any { it.id == through }) summary to through else "" to null
     }
 
     /** 把源作品的对话（含聊天图片附件）复制到目标作品并设为当前对话，用于 Agent 新建画布后保持对话连续。 */

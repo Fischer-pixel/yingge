@@ -71,6 +71,30 @@ class SkillStore(private val context: Context) {
 
     fun installedSkills(): List<Skill> = _skills.value.filter { it.installed }
 
+    /** 稳定排序的技能目录摘要，放进 system prompt 以命中前缀缓存。 */
+    fun installedSkillCatalog(): String = installedSkills()
+        .sortedBy { it.id }
+        .joinToString("\n") { skill ->
+            val tools = if (skill.allowedTools.isEmpty()) "" else
+                " | allowed-tools: " + skill.allowedTools.joinToString(", ")
+            "- ${skill.id} | ${skill.name} | ${skill.description}$tools"
+        }
+
+    /** 标准 SKILL.md 注入块：技能正文以受保护的 user 内容块进入上下文。 */
+    fun skillContentBlock(skill: Skill): String = buildString {
+        val source = if (skill.format == "md") "skill.md" else "skill.json"
+        append("<skill_content name=\"")
+            .append(skill.id.replace("\"", "&quot;"))
+            .append("\" source=\"")
+            .append(source)
+            .append("\">\n")
+        if (skill.allowedTools.isNotEmpty()) {
+            append("allowed-tools: ").append(skill.allowedTools.joinToString(", ")).append('\n')
+        }
+        append(skill.systemPrompt.trim())
+        append("\n</skill_content>")
+    }
+
     fun install(id: String) {
         val s = byId(id) ?: return
         if (s.builtin) {
