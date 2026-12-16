@@ -24,7 +24,8 @@ import java.util.UUID
 class AgentEngine(
     private val repo: ProjectRepository,
     private val settingsStore: SettingsStore,
-    private val skillStore: SkillStore
+    private val skillStore: SkillStore,
+    private val deviceEnvironment: DeviceEnvironment
 ) {
     private val meter = TokenMeter.Calibrated()
 
@@ -59,7 +60,7 @@ class AgentEngine(
         val maxOutputTokens = settings.agentMaxOutputTokens.coerceIn(0, 64_000)
         val maxRounds = settings.agentToolRounds.coerceIn(1, 200)
         val budget = contextBudget(settings)
-        val systemText = ContextAssembler.buildSystemPrompt(skillStore)
+        val systemText = ContextAssembler.buildSystemPrompt(skillStore, deviceEnvironment.deviceProfile())
         val toolDefs = toolDefinitions(skill)
         val names = toolDefs.map { it.first }.toSet()
         val toolsJson = JSONArray().also { arr -> toolDefs.forEach { arr.put(it.second) } }

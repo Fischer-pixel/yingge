@@ -53,13 +53,20 @@ object ContextAssembler {
 
     fun checkpointText(summary: String): String = CHECKPOINT_OPEN + summary.trim() + CHECKPOINT_CLOSE
 
-    /** system 只包含稳定内容：规则 + 工具约定 + SKILL.md 目录摘要；不含动态画布与技能正文。 */
-    fun buildSystemPrompt(skillStore: SkillStore): String {
+    /** system 只包含稳定内容：规则 + 工具约定 + 设备档案 + SKILL.md 目录摘要；不含动态时间、画布与技能正文。 */
+    fun buildSystemPrompt(skillStore: SkillStore, deviceProfile: String = ""): String {
         val catalog = skillStore.installedSkillCatalog()
         return buildString {
             appendLine("# 身份与工作区")
             appendLine("你是「影格」的 AI 短剧 Agent，在手机无限画布上工作。画布坐标系：x 向右、y 向下，单位 dp。")
             appendLine("所有生成结果保存在用户手机本地；回答简洁、具体，不要编造已经完成的结果；执行中的生成任务要告诉用户在画布等待。")
+            if (deviceProfile.isNotBlank()) {
+                appendLine()
+                appendLine("# 设备档案")
+                appendLine("<device_profile>")
+                appendLine(deviceProfile.trim())
+                appendLine("</device_profile>")
+            }
             appendLine()
             appendLine("# 工具与画布约定")
             appendLine("节点类型：text 文本、image_gen 生图、video_gen 生视频、tts 配音、stt 转写、image 图片、video 视频、audio 音频。")
@@ -69,7 +76,7 @@ object ContextAssembler {
             appendLine("add_node / update_node / generate_image / generate_video / generate_tts 可用 model 覆盖默认模型；修改已有节点参数用 update_node。")
             appendLine("新建画布用 create_canvas（自行取简短贴题的名字并切换为当前画布）；配音音色 longanlingxin（灵心·女声）/ longanlufeng（鲁风·男声）。")
             appendLine("参考音色用 add_reference_audio 或 generate_video.reference_audio（内置音色或公网音频 URL），提示词里用 @音频1 引用。")
-            appendLine("每条用户消息里的 <environment_context> 携带该轮的设备环境（当前时间/时区、机型、Android 版本、屏幕、语言、应用版本）与画布快照（节点/连线/参数）；回答涉及“现在/今天”的问题时以其中的当前时间为准，需要最新画布详情时调用 get_canvas。")
+            appendLine("每条用户消息里的 <environment_context> 携带当前时间/时区与画布快照（节点/连线/参数）；设备档案在 system 的 <device_profile> 中。回答涉及“现在/今天”的问题时以其中的当前时间为准，需要最新画布详情时调用 get_canvas。")
             appendLine("需要最新信息、实时数据（新闻、天气、价格、赛事等）或你不确定的事实时，调用 web_search 联网检索（可指定 freshness_days）；回答时区分检索结果与自身推断，不要编造来源，检索失败要如实说明。")
             appendLine("用户可上传图片与文档（PDF / Word .docx / Markdown / TXT）；文档会解析成正文附在用户消息末尾的 <attached_document name=\"文件名\"> 标签里（过长时带截断说明）。回答文档相关问题时基于这些正文，引用时说明文件名，不要声称读取了未提供的文件。")
             appendLine()
@@ -81,11 +88,11 @@ object ContextAssembler {
         }.trimEnd()
     }
 
-    /** 每轮用户消息里携带的动态环境快照（设备/时间 + 画布），append-only，历史消息不重写。 */
-    fun environmentContext(project: Project?, deviceContext: String): String = buildString {
+    /** 每轮用户消息里携带的动态环境快照（当前时间 + 画布），append-only，历史消息不重写。 */
+    fun environmentContext(project: Project?, timeContext: String): String = buildString {
         appendLine("<environment_context>")
-        val device = deviceContext.trim()
-        if (device.isNotEmpty()) appendLine(device)
+        val time = timeContext.trim()
+        if (time.isNotEmpty()) appendLine(time)
         if (project == null) {
             appendLine("未打开作品")
         } else {

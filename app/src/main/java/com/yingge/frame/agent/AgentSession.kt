@@ -29,7 +29,7 @@ class AgentSession(
     private val deviceEnvironment: DeviceEnvironment,
     private val scope: CoroutineScope
 ) {
-    private val engine = AgentEngine(repo, settingsStore, skillStore)
+    private val engine = AgentEngine(repo, settingsStore, skillStore, deviceEnvironment)
 
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
@@ -154,7 +154,7 @@ class AgentSession(
             attachments = files,
             modelContent = ContextAssembler.userEnvelope(
                 effectivePrompt,
-                ContextAssembler.environmentContext(project, deviceEnvironment.snapshot())
+                ContextAssembler.environmentContext(project, deviceEnvironment.timeContext())
             )
         )
         val createdConversation = !replaceLast && project.activeConversation == null
@@ -193,7 +193,7 @@ class AgentSession(
         val userMessage = lastUser.copy(
             modelContent = ContextAssembler.userEnvelope(
                 lastUser.content,
-                ContextAssembler.environmentContext(project, deviceEnvironment.snapshot())
+                ContextAssembler.environmentContext(project, deviceEnvironment.timeContext())
             )
         )
         launchTurn(
