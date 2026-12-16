@@ -255,9 +255,9 @@ data class ChatMessage(
     /** 压缩时受保护保留的片段（如 SKILL.md 正文） */
     val protected: Boolean = false
 ) {
-    /** 只有 tool_calls、没有正文的 assistant 中间消息不直接展示在对话流里 */
+    /** 工具调用轮次里的 assistant 中间消息（带 tool_calls）不展示，只展示最终总结 */
     val hiddenInUi: Boolean
-        get() = role == "assistant" && content.isBlank() && !toolCallsJson.isNullOrBlank()
+        get() = role == "assistant" && !toolCallsJson.isNullOrBlank()
 
     fun toJson(): JSONObject {
         val att = JSONArray().also { arr -> attachments.forEach { arr.put(it.toJson()) } }
