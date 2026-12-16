@@ -200,13 +200,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                     YinggeTextField(
                         value = form.helperModel,
                         onValueChange = { form = form.copy(helperModel = it) },
-                        label = "工具辅助模型（联网检索）",
+                        label = "工具辅助模型（联网检索 / PDF 解析）",
                         placeholder = "qwen3.8-flash",
                         singleLine = true
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Agent 调用 web_search 时使用，选择支持 enable_search 的模型（如 qwen3.8-flash / qwen3.8-max / DeepSeek V4）；GLM / Kimi 不支持。",
+                        "web_search 与 PDF 解析使用，默认 qwen3.8-flash。联网检索需支持 enable_search 的模型（Qwen3.6+ / Qwen4 / DeepSeek V4，GLM / Kimi 不支持）；PDF 解析支持 qwen3.8-flash / qwen3.8-max / qwen4-max 等。",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary
                     )

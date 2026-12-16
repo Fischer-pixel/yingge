@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import com.yingge.frame.FrameApp
+import com.yingge.frame.agent.AgentSession
 import com.yingge.frame.data.ChatAttachment
 import com.yingge.frame.data.ChatMessage
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +19,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     val runProjectId: StateFlow<String?> = session.runProjectId
     val skillId: StateFlow<String?> = session.skillId
     val attachments: StateFlow<List<ChatAttachment>> = session.attachments
+    val parsingDocs: StateFlow<List<AgentSession.ParsingDoc>> = session.parsingDocs
     val error: StateFlow<String?> = session.error
     val pendingUser: StateFlow<ChatMessage?> = session.pendingUser
     val liveTools: StateFlow<List<ChatMessage>> = session.liveTools
@@ -37,6 +39,8 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun attachImage(uri: Uri) = session.attachImage(uri)
+
+    fun attachDocument(uri: Uri) = session.attachDocument(uri)
 
     fun removeAttachment(mediaName: String) = session.removeAttachment(mediaName)
 

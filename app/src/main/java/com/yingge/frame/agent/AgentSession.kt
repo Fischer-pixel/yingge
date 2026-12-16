@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 /**
  * Agent 会话与运行状态挂在应用级：离开 Agent 页面后编排继续在后台执行，
@@ -42,6 +43,12 @@ class AgentSession(
     private val _attachments = MutableStateFlow<List<ChatAttachment>>(emptyList())
     val attachments: StateFlow<List<ChatAttachment>> = _attachments.asStateFlow()
 
+    data class ParsingDoc(val id: String, val name: String)
+
+    /** 正在解析（主要是 PDF 云端解析）的文档，解析完成前不可发送。 */
+    private val _parsingDocs = MutableStateFlow<List<ParsingDoc>>(emptyList())
+    val parsingDocs: StateFlow<List<ParsingDoc>> = _parsingDocs.asStateFlow()
+
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
@@ -62,21 +69,50 @@ class AgentSession(
 
     private var job: Job? = null
     private var turnSeq = 0
+    private var attachEpoch = 0
 
     fun selectSkill(id: String?) {
         _skillId.value = id
     }
 
     fun attachImage(uri: Uri) {
+        val epoch = attachEpoch
         scope.launch {
             runCatching { repo.importChatAttachment(uri) }
                 .onSuccess { att ->
-                    if (att != null) {
+                    if (att != null && epoch == attachEpoch) {
                         _attachments.value = _attachments.value + att
                         _error.value = null
                     }
                 }
-                .onFailure { _error.value = "图片导入失败：${it.message}" }
+                .onFailure { if (epoch == attachEpoch) _error.value = "图片导入失败：${it.message}" }
+        }
+    }
+
+    /** 上传并解析文档（PDF / DOCX / MD / TXT）；PDF 需要联网调用百炼解析。 */
+    fun attachDocument(uri: Uri) {
+        val epoch = attachEpoch
+        scope.launch {
+            val label = runCatching { repo.documentDisplayName(uri) }.getOrNull()
+                .orEmpty().ifBlank { "文档" }
+            if (epoch != attachEpoch) return@launch
+            val pid = UUID.randomUUID().toString()
+            _parsingDocs.value = _parsingDocs.value + ParsingDoc(pid, label)
+            try {
+                val att = repo.importDocumentAttachment(uri)
+                if (att != null && epoch == attachEpoch) {
+                    _attachments.value = _attachments.value + att
+                    _error.value = null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (epoch == attachEpoch) {
+                    _error.value = "文档解析失败：${e.message ?: "未知错误"}"
+                }
+            } finally {
+                _parsingDocs.value = _parsingDocs.value.filterNot { it.id == pid }
+            }
         }
     }
 
@@ -96,6 +132,10 @@ class AgentSession(
         val prompt = text.trim()
         val files = _attachments.value
         if ((prompt.isEmpty() && files.isEmpty()) || _running.value) return
+        if (_parsingDocs.value.isNotEmpty()) return
+        val effectivePrompt = if (prompt.isEmpty() && files.any { it.isDocument }) {
+            "请阅读并解析这份文档，概括主要内容。"
+        } else prompt
         val project = repo.current.value ?: return
         val messages = project.messages
         val lastUserIndex = messages.indexOfLast { it.role == "user" }
@@ -105,10 +145,10 @@ class AgentSession(
         val compact = compactionFor(project.activeConversation, history)
         val userMessage = ChatMessage(
             role = "user",
-            content = prompt,
+            content = effectivePrompt,
             attachments = files,
             modelContent = ContextAssembler.userEnvelope(
-                prompt,
+                effectivePrompt,
                 ContextAssembler.environmentContext(project)
             )
         )
@@ -296,6 +336,8 @@ class AgentSession(
     }
 
     private fun resetComposer() {
+        attachEpoch++
+        _parsingDocs.value = emptyList()
         _attachments.value = emptyList()
         _error.value = null
         _pendingUser.value = null

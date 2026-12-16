@@ -192,24 +192,49 @@ data class CanvasEdge(
 }
 
 data class ChatAttachment(
+    /** 图片为压缩后的图片文件名；文档为解析后的 Markdown 文本文件名 */
     val mediaName: String,
     val mime: String = "image/jpeg",
     val width: Int = 0,
-    val height: Int = 0
+    val height: Int = 0,
+    /** image / document；旧数据缺省按 image 处理 */
+    val kind: String = "image",
+    /** 文档原始文件名（展示与提示用） */
+    val fileName: String = "",
+    /** 解析后正文字符数（文档） */
+    val chars: Int = 0,
+    /** 是否因长度上限被截断（文档） */
+    val truncated: Boolean = false
 ) {
+    val isDocument: Boolean get() = kind == "document"
+
     fun toJson(): JSONObject = JSONObject()
         .put("mediaName", mediaName)
         .put("mime", mime)
         .put("width", width)
         .put("height", height)
+        .put("kind", kind)
+        .put("fileName", fileName)
+        .put("chars", chars)
+        .put("truncated", truncated)
 
     companion object {
-        fun fromJson(o: JSONObject) = ChatAttachment(
-            mediaName = o.optString("mediaName"),
-            mime = o.optString("mime", "image/jpeg"),
-            width = o.optInt("width"),
-            height = o.optInt("height")
-        )
+        fun fromJson(o: JSONObject): ChatAttachment {
+            val mime = o.optString("mime", "image/jpeg")
+            val kind = o.optString("kind").ifBlank {
+                if (mime.startsWith("image/")) "image" else "document"
+            }
+            return ChatAttachment(
+                mediaName = o.optString("mediaName"),
+                mime = mime,
+                width = o.optInt("width"),
+                height = o.optInt("height"),
+                kind = kind,
+                fileName = o.optString("fileName"),
+                chars = o.optInt("chars"),
+                truncated = o.optBoolean("truncated", false)
+            )
+        }
     }
 }
 

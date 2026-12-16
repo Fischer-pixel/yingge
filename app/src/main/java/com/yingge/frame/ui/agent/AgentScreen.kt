@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -37,20 +38,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddComment
-import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,6 +84,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.yingge.frame.FrameApp
+import com.yingge.frame.agent.AgentSession
 import com.yingge.frame.data.AGENT_MODELS
 import com.yingge.frame.data.ChatAttachment
 import com.yingge.frame.data.ChatMessage
@@ -119,6 +123,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
     val running by vm.running.collectAsStateWithLifecycle()
     val skillId by vm.skillId.collectAsStateWithLifecycle()
     val pending by vm.attachments.collectAsStateWithLifecycle()
+    val parsingDocs by vm.parsingDocs.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     val pendingUser by vm.pendingUser.collectAsStateWithLifecycle()
     val liveTools by vm.liveTools.collectAsStateWithLifecycle()
@@ -128,6 +133,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
     var showDelete by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val rawMessages = project?.messages ?: emptyList()
     val messages = rawMessages.filterNot { it.hiddenInUi }
@@ -147,6 +153,10 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) vm.attachImage(uri) }
+
+    val documentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) vm.attachDocument(uri) }
 
     LaunchedEffect(messages.size, pendingUser, liveTools.size, showRun, error, project?.id) {
         val total = messages.size + (if (showRun) liveTools.size else 0) +
@@ -311,10 +321,11 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                 }
             }
 
-            if (pending.isNotEmpty()) {
+            if (pending.isNotEmpty() || parsingDocs.isNotEmpty()) {
                 AttachmentStrip(
                     projectId = project?.id.orEmpty(),
                     attachments = pending,
+                    parsingDocs = parsingDocs,
                     onRemove = vm::removeAttachment
                 )
             }
@@ -359,17 +370,13 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                         .size(46.dp)
                         .clip(CircleShape)
                         .background(Surface2)
-                        .clickable {
-                            imagePicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
+                        .clickable { showAttachSheet = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.Outlined.AddPhotoAlternate, "上传图片",
+                        Icons.Outlined.Add, "添加图片或文档",
                         tint = TextSecondary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -377,7 +384,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = "说出你想拍的镜头，或让我拆解画布…",
+                    placeholder = "说出你想拍的镜头，或上传剧本 / 文档…",
                     minLines = 1,
                     maxLines = 4
                 )
@@ -394,7 +401,7 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                         Icon(Icons.Outlined.Stop, "停止", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 } else {
-                    val canSend = input.isNotBlank() || pending.isNotEmpty()
+                    val canSend = (input.isNotBlank() || pending.isNotEmpty()) && parsingDocs.isEmpty()
                     Box(
                         Modifier
                             .size(46.dp)
@@ -457,6 +464,83 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                     showHistory = false
                 }
             )
+        }
+    }
+
+    if (showAttachSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAttachSheet = false },
+            containerColor = Surface1,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text("添加素材", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "图片直接作为视觉输入；文档解析成文本后随消息发送给 Agent。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiary
+                )
+                Spacer(Modifier.height(14.dp))
+                AttachOption(
+                    icon = Icons.Outlined.Image,
+                    title = "图片",
+                    desc = "从相册选择，自动压缩长边到 1568",
+                    onClick = {
+                        showAttachSheet = false
+                        imagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                )
+                Spacer(Modifier.height(10.dp))
+                AttachOption(
+                    icon = Icons.Outlined.Description,
+                    title = "文档",
+                    desc = "PDF / Word（.docx）/ Markdown / TXT，解析后最多保留 6 万字",
+                    onClick = {
+                        showAttachSheet = false
+                        documentPicker.launch(arrayOf("*/*"))
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachOption(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    desc: String,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Surface2.copy(alpha = 0.6f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .background(Cyan.copy(alpha = 0.12f), RoundedCornerShape(11.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = Cyan, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            Text(desc, style = MaterialTheme.typography.labelSmall, color = TextTertiary)
         }
     }
 }
@@ -781,6 +865,7 @@ private fun ErrorBubble(message: String, onDismiss: () -> Unit) {    Row(Modifie
 private fun AttachmentStrip(
     projectId: String,
     attachments: List<ChatAttachment>,
+    parsingDocs: List<AgentSession.ParsingDoc>,
     onRemove: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -792,18 +877,81 @@ private fun AttachmentStrip(
             .padding(top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        attachments.forEach { att ->
-            val file = app.repo.mediaFile(projectId, att.mediaName)
-            Box {
-                AsyncImage(
-                    model = file,
-                    contentDescription = "待发送图片",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Surface2)
+        parsingDocs.forEach { doc ->
+            Row(
+                Modifier
+                    .height(58.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Surface2)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    color = Cyan,
+                    strokeWidth = 2.dp
                 )
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.widthIn(max = 160.dp)) {
+                    Text(
+                        doc.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "正在解析…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary
+                    )
+                }
+            }
+        }
+        attachments.forEach { att ->
+            Box {
+                if (att.isDocument) {
+                    Row(
+                        Modifier
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Surface2)
+                            .padding(start = 10.dp, end = 28.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Outlined.Description,
+                            null,
+                            tint = Cyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(Modifier.widthIn(max = 150.dp)) {
+                            Text(
+                                att.fileName.ifBlank { "文档" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (att.truncated) "${att.chars} 字 · 已截断" else "${att.chars} 字",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextTertiary
+                            )
+                        }
+                    }
+                } else {
+                    AsyncImage(
+                        model = app.repo.mediaFile(projectId, att.mediaName),
+                        contentDescription = "待发送图片",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Surface2)
+                    )
+                }
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
@@ -844,22 +992,65 @@ private fun MessageBubble(
                 horizontalAlignment = Alignment.End
             ) {
                 if (message.attachments.isNotEmpty()) {
-                    Row(
-                        Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .padding(bottom = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        message.attachments.forEach { att ->
-                            AsyncImage(
-                                model = app.repo.mediaFile(projectId, att.mediaName),
-                                contentDescription = "图片",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(92.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Surface2)
-                            )
+                    val docs = message.attachments.filter { it.isDocument }
+                    val images = message.attachments.filterNot { it.isDocument }
+                    if (docs.isNotEmpty()) {
+                        Column(
+                            Modifier.padding(bottom = 6.dp),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            docs.forEach { att ->
+                                Row(
+                                    Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Surface2)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Description,
+                                        null,
+                                        tint = Cyan,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        att.fileName.ifBlank { "文档" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 180.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (att.truncated) "${att.chars}字·截断" else "${att.chars}字",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextTertiary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (images.isNotEmpty()) {
+                        Row(
+                            Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            images.forEach { att ->
+                                AsyncImage(
+                                    model = app.repo.mediaFile(projectId, att.mediaName),
+                                    contentDescription = "图片",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(92.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Surface2)
+                                )
+                            }
                         }
                     }
                 }

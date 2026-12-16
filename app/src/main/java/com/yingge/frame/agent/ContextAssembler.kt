@@ -71,6 +71,7 @@ object ContextAssembler {
             appendLine("参考音色用 add_reference_audio 或 generate_video.reference_audio（内置音色或公网音频 URL），提示词里用 @音频1 引用。")
             appendLine("每条用户消息里的 <environment_context> 携带该轮画布快照（节点/连线/参数）；需要最新详情时调用 get_canvas。")
             appendLine("需要最新信息、实时数据（新闻、天气、价格、赛事等）或你不确定的事实时，调用 web_search 联网检索（可指定 freshness_days）；回答时区分检索结果与自身推断，不要编造来源，检索失败要如实说明。")
+            appendLine("用户可上传图片与文档（PDF / Word .docx / Markdown / TXT）；文档会解析成正文附在用户消息末尾的 <attached_document name=\"文件名\"> 标签里（过长时带截断说明）。回答文档相关问题时基于这些正文，引用时说明文件名，不要声称读取了未提供的文件。")
             appendLine()
             appendLine("# 可用技能（SKILL.md 目录摘要）")
             appendLine("<available_skills>")
@@ -129,7 +130,7 @@ object ContextAssembler {
         visible: VisibleContext,
         mediaFile: (String) -> File?,
         prunedContent: Map<String, String>,
-        imageCache: MutableMap<String, String>
+        fileCache: MutableMap<String, String>
     ): JSONArray {
         val arr = JSONArray()
         arr.put(JSONObject().put("role", "system").put("content", systemText))
@@ -137,10 +138,10 @@ object ContextAssembler {
             arr.put(JSONObject().put("role", "user").put("content", it))
         }
         visible.pinnedSkills.forEach { msg ->
-            toModelMessage(projectId, msg, mediaFile, prunedContent, imageCache)?.let { arr.put(it) }
+            toModelMessage(projectId, msg, mediaFile, prunedContent, fileCache)?.let { arr.put(it) }
         }
         visible.tail.forEach { msg ->
-            toModelMessage(projectId, msg, mediaFile, prunedContent, imageCache)?.let { arr.put(it) }
+            toModelMessage(projectId, msg, mediaFile, prunedContent, fileCache)?.let { arr.put(it) }
         }
         return arr
     }
@@ -150,10 +151,10 @@ object ContextAssembler {
         msg: ChatMessage,
         mediaFile: (String) -> File?,
         prunedContent: Map<String, String>,
-        imageCache: MutableMap<String, String>
+        fileCache: MutableMap<String, String>
     ): JSONObject? = when (msg.role) {
         "skill" -> JSONObject().put("role", "user").put("content", msg.modelContent ?: msg.content)
-        "user" -> userModelMessage(projectId, msg, mediaFile, imageCache)
+        "user" -> userModelMessage(projectId, msg, mediaFile, fileCache)
         "assistant" -> {
             val o = JSONObject().put("role", "assistant").put("content", msg.content)
             val tcs = msg.toolCallsJson
@@ -177,19 +178,55 @@ object ContextAssembler {
         projectId: String,
         msg: ChatMessage,
         mediaFile: (String) -> File?,
-        imageCache: MutableMap<String, String>
+        fileCache: MutableMap<String, String>
     ): JSONObject {
         val text = msg.modelContent ?: msg.content
-        if (msg.attachments.isEmpty()) {
-            return JSONObject().put("role", "user").put("content", text)
+        val docs = msg.attachments.filter { it.isDocument }
+        val images = msg.attachments.filterNot { it.isDocument }
+        val docSection = if (docs.isEmpty()) "" else buildString {
+            val blocks = docs.mapNotNull { att ->
+                val key = "doc:$projectId/${att.mediaName}"
+                val body = fileCache.getOrPut(key) {
+                    mediaFile(att.mediaName)
+                        ?.takeIf { it.exists() }
+                        ?.let { f -> runCatching { f.readText() }.getOrNull() }
+                        .orEmpty()
+                }
+                if (body.isBlank()) return@mapNotNull null
+                buildString {
+                    append("<attached_document name=\"")
+                        .append(xmlAttr(att.fileName.ifBlank { "未命名文档" }))
+                        .append('"')
+                    if (att.chars > 0) append(" chars=\"").append(att.chars).append('"')
+                    if (att.truncated) append(" truncated=\"true\"")
+                    append(">\n").append(body.trim()).append("\n</attached_document>")
+                }
+            }
+            if (blocks.isNotEmpty()) {
+                append(
+                    blocks.joinToString(
+                        separator = "\n\n",
+                        prefix = "<attached_documents>\n",
+                        postfix = "\n</attached_documents>"
+                    )
+                )
+            }
+        }
+        val fullText = when {
+            docSection.isBlank() -> text
+            text.isBlank() -> docSection
+            else -> text + "\n\n" + docSection
+        }
+        if (images.isEmpty()) {
+            return JSONObject().put("role", "user").put("content", fullText)
         }
         val content = JSONArray()
-        if (text.isNotBlank()) {
-            content.put(JSONObject().put("type", "text").put("text", text))
+        if (fullText.isNotBlank()) {
+            content.put(JSONObject().put("type", "text").put("text", fullText))
         }
-        msg.attachments.forEach { att ->
+        images.forEach { att ->
             val key = "$projectId/${att.mediaName}"
-            val uri = imageCache.getOrPut(key) {
+            val uri = fileCache.getOrPut(key) {
                 val file = mediaFile(att.mediaName)
                 val bmp = file?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
                 val encoded = bmp?.let { runCatching { CloudAigc.chatImageDataUri(it) }.getOrNull() }.orEmpty()
@@ -208,6 +245,12 @@ object ContextAssembler {
         }
         return JSONObject().put("role", "user").put("content", content)
     }
+
+    private fun xmlAttr(raw: String): String = raw
+        .replace("&", "&amp;")
+        .replace("\"", "&quot;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
 
     /**
      * 选择压缩边界：从 tail 末尾按 retain 预算保留最近消息，返回 tail 中保留区的起始下标；

@@ -446,6 +446,234 @@ object CloudAigc {
             "- 信息不足、互相矛盾或可能过时，要明确说明；\n" +
             "- 用中文输出简洁摘要（不超过 600 字），不要客套话，不要编造。"
 
+    // ---------------- PDF 解析 ----------------
+
+    data class PdfParseResult(
+        val text: String,
+        val truncated: Boolean,
+        val pages: Int,
+        val model: String
+    )
+
+    /**
+     * 百炼 PDF 理解：Base64 直传本地 PDF，一次调用提取完整正文（含扫描件 OCR）。
+     * 只在用户上传文档时调用一次，解析结果由应用保存为 Markdown 本地复用。
+     */
+    suspend fun parsePdfText(
+        settings: AppSettings,
+        pdfBytes: ByteArray,
+        filename: String
+    ): PdfParseResult = withContext(Dispatchers.IO) {
+        requireKey(settings)
+        val candidates = listOf(
+            helperModel(settings),
+            DEFAULT_HELPER_MODEL,
+            settings.llmModel.trim()
+        ).filter { it in PDF_MODELS }.distinct()
+        if (candidates.isEmpty()) {
+            throw ApiException("PDF 解析需要支持 PDF 理解的模型，请在「设置」把工具辅助模型设为 qwen3.8-flash / qwen3.8-max / qwen4-max")
+        }
+        val dataUri = "data:application/pdf;base64," + Base64.encodeToString(pdfBytes, Base64.NO_WRAP)
+        var lastError: ApiException? = null
+        for (model in candidates) {
+            try {
+                val resp = parsePdfOnce(settings, model, dataUri, filename)
+                return@withContext parsePdfResponse(resp, model)
+            } catch (e: ApiException) {
+                lastError = e
+                val unsupported = shouldFallbackPdfModel(e.message.orEmpty())
+                if (unsupported && model != candidates.last()) continue
+                throw ApiException(
+                    if (unsupported) {
+                        "${e.message}（请在「设置」确认工具辅助模型支持 PDF 理解，如 qwen3.8-flash / qwen3.8-max / qwen4-max）"
+                    } else e.message ?: "PDF 解析失败"
+                )
+            }
+        }
+        throw lastError ?: ApiException("PDF 解析失败")
+    }
+
+    private suspend fun parsePdfOnce(
+        settings: AppSettings,
+        model: String,
+        fileDataUri: String,
+        filename: String
+    ): JSONObject {
+        val content = JSONArray()
+            .put(
+                JSONObject().put("type", "file").put(
+                    "file",
+                    JSONObject().put("file_data", fileDataUri).put("filename", filename)
+                )
+            )
+            .put(JSONObject().put("type", "text").put("text", PDF_PARSE_PROMPT))
+        val body = JSONObject()
+            .put("model", model)
+            .put(
+                "messages",
+                JSONArray().put(JSONObject().put("role", "user").put("content", content))
+            )
+            .put("stream", false)
+            .put("max_tokens", 32768)
+            .put("include_tool_usage", true)
+            .put("enable_thinking", false)
+        val url = "${compatBase(settings.baseUrl)}/chat/completions"
+        var attempt = 0
+        while (attempt < 3) {
+            attempt++
+            try {
+                return postJson(settings, url, body, 300_000)
+            } catch (e: ApiException) {
+                val msg = e.message.orEmpty()
+                if (body.has("max_tokens") && (msg.contains("max_tokens") || msg.contains("max_completion_tokens"))) {
+                    body.remove("max_tokens")
+                    continue
+                }
+                if (body.has("enable_thinking") && (msg.contains("enable_thinking") || msg.contains("thinking"))) {
+                    body.remove("enable_thinking")
+                    continue
+                }
+                throw e
+            }
+        }
+        throw ApiException("PDF 解析失败")
+    }
+
+    private fun parsePdfResponse(resp: JSONObject, model: String): PdfParseResult {
+        val choice = resp.optJSONArray("choices")?.optJSONObject(0)
+            ?: throw ApiException("PDF 解析未返回结果")
+        val content = choice.optJSONObject("message")?.optString("content").orEmpty().trim()
+        if (content.isEmpty()) {
+            throw ApiException("PDF 未解析出文本内容（可能被安全策略拦截或文件异常）")
+        }
+        val pages = resp.optJSONObject("usage")
+            ?.optJSONObject("x_tools")
+            ?.optJSONObject("pdf_page_parser")
+            ?.optInt("count", 0)
+            ?: 0
+        return PdfParseResult(
+            text = content,
+            truncated = choice.optString("finish_reason") == "length",
+            pages = pages,
+            model = model
+        )
+    }
+
+    private fun shouldFallbackPdfModel(message: String): Boolean {
+        val m = message.lowercase()
+        return m.contains("not support") || m.contains("unsupported") || m.contains("不支持") ||
+            m.contains("model_not_found") || m.contains("model not exist") ||
+            m.contains("model_not_exist") || m.contains("does not exist") ||
+            m.contains("模型不存在")
+    }
+
+    /**
+     * PDF 逐页图像理解的兜底路径：把本地渲染的页面图像（data URI）交给视觉模型提取 Markdown。
+     * 用于网关不支持 file 内容块或模型不支持 PDF 解析时（Token Plan / 普通 Key 均可用）。
+     */
+    suspend fun extractPdfPages(
+        settings: AppSettings,
+        pageImages: List<String>,
+        firstPage: Int
+    ): PdfParseResult = withContext(Dispatchers.IO) {
+        requireKey(settings)
+        if (pageImages.isEmpty()) throw ApiException("没有可解析的 PDF 页面")
+        val candidates = listOf(
+            helperModel(settings),
+            DEFAULT_HELPER_MODEL,
+            settings.llmModel.trim()
+        ).filter { it in VISION_MODELS }.distinct().ifEmpty { listOf(DEFAULT_HELPER_MODEL) }
+        val lastPage = firstPage + pageImages.size - 1
+        val content = JSONArray()
+        content.put(
+            JSONObject().put("type", "text").put(
+                "text",
+                "以下是 PDF 第 $firstPage–$lastPage 页的图像，请按页顺序完整提取文字并输出 Markdown。"
+            )
+        )
+        pageImages.forEachIndexed { index, imageUri ->
+            content.put(JSONObject().put("type", "text").put("text", "第 ${firstPage + index} 页："))
+            content.put(
+                JSONObject().put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", imageUri))
+            )
+        }
+        content.put(JSONObject().put("type", "text").put("text", PDF_IMAGE_PARSE_PROMPT))
+        var lastError: ApiException? = null
+        for (model in candidates) {
+            try {
+                val body = JSONObject()
+                    .put("model", model)
+                    .put(
+                        "messages",
+                        JSONArray().put(JSONObject().put("role", "user").put("content", content))
+                    )
+                    .put("stream", false)
+                    .put("max_tokens", 8192)
+                    .put("include_tool_usage", true)
+                    .put("enable_thinking", false)
+                val url = "${compatBase(settings.baseUrl)}/chat/completions"
+                var attempt = 0
+                var resp: JSONObject? = null
+                while (attempt < 3 && resp == null) {
+                    attempt++
+                    try {
+                        resp = postJson(settings, url, body, 240_000)
+                    } catch (e: ApiException) {
+                        val msg = e.message.orEmpty()
+                        if (body.has("max_tokens") && (msg.contains("max_tokens") || msg.contains("max_completion_tokens"))) {
+                            body.remove("max_tokens")
+                            continue
+                        }
+                        if (body.has("enable_thinking") && (msg.contains("enable_thinking") || msg.contains("thinking"))) {
+                            body.remove("enable_thinking")
+                            continue
+                        }
+                        throw e
+                    }
+                }
+                return@withContext parsePdfResponse(resp ?: throw ApiException("PDF 解析失败"), model)
+            } catch (e: ApiException) {
+                lastError = e
+                val unsupported = shouldFallbackPdfModel(e.message.orEmpty())
+                if (unsupported && model != candidates.last()) continue
+                throw ApiException(
+                    if (unsupported) {
+                        "${e.message}（PDF 图像解析需要视觉模型，请在「设置」把工具辅助模型设为 qwen3.8-flash / qwen3.8-max / qwen4-max）"
+                    } else e.message ?: "PDF 解析失败"
+                )
+            }
+        }
+        throw lastError ?: ApiException("PDF 解析失败")
+    }
+
+    private val PDF_MODELS = setOf(
+        "qwen4-max", "qwen4-35b-a3b",
+        "qwen3.8-max", "qwen3.8-max-0902", "qwen3.8-flash", "qwen3.8-27b",
+        "kimi-k3.1-pro"
+    )
+
+    private val VISION_MODELS = setOf(
+        "qwen4-max", "qwen3.8-max", "qwen3.8-flash",
+        "qwen3.7-plus", "qwen3.6-flash",
+        "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017"
+    )
+
+    private const val PDF_PARSE_PROMPT =
+        "请完整、准确地提取这份 PDF 的全部正文内容，并输出为 Markdown：\n" +
+            "1. 保留原文的标题层级、段落顺序、列表、表格（用 Markdown 表格）以及关键数字与专有名词；\n" +
+            "2. 不要总结、不要省略、不要改写；\n" +
+            "3. 如果是扫描件，请识别其中的文字；\n" +
+            "4. 图片可忽略，或用简短的 [图片：说明] 占位；\n" +
+            "5. 只输出文档内容本身，不要添加任何前后说明、代码块围栏或额外评论。"
+
+    private const val PDF_IMAGE_PARSE_PROMPT =
+        "请逐页完整提取图像中的文档内容，输出为 Markdown：\n" +
+            "1. 保留标题层级、段落顺序、列表、表格（用 Markdown 表格）以及关键数字与专有名词；\n" +
+            "2. 不要总结、不要省略、不要改写；\n" +
+            "3. 每页输出之间用单独一行 --- 分隔，不要输出“第 N 页”之类的额外说明或代码块围栏；\n" +
+            "4. 模糊或无法辨认的文字用 [无法辨认] 标注。"
+
     // ---------------- 工具 ----------------
 
     /** 画布图转首帧 data URI：长边 1280，短边不低于 272。 */

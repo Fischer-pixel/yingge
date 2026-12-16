@@ -417,6 +417,26 @@ class ProjectRepository(
         return ChatAttachment(file.name, mime, opts.outWidth, opts.outHeight)
     }
 
+    /** 读取文档文件名用于解析中的占位展示。 */
+    fun documentDisplayName(uri: Uri): String = DocumentParser.inspect(context, uri).displayName
+
+    /** 解析上传文档（PDF / DOCX / MD / TXT），只把解析后的 Markdown 文本落到项目媒体目录。 */
+    suspend fun importDocumentAttachment(uri: Uri): ChatAttachment? {
+        val p = _current.value ?: return null
+        val meta = DocumentParser.inspect(context, uri)
+        val parsed = DocumentParser.parse(context, uri, settingsStore.value, meta)
+        val mediaName = "${UUID.randomUUID().toString().take(8)}.md"
+        store.saveMedia(p.id, mediaName, parsed.text.toByteArray(Charsets.UTF_8))
+        return ChatAttachment(
+            mediaName = mediaName,
+            mime = parsed.mime,
+            kind = "document",
+            fileName = parsed.displayName,
+            chars = parsed.text.length,
+            truncated = parsed.truncated
+        )
+    }
+
     fun nodeById(id: String): CanvasNode? = _current.value?.nodes?.firstOrNull { it.id == id }
 
     fun addLibraryAsset(type: NodeType, file: File): CanvasNode? {

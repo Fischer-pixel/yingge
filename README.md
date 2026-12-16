@@ -28,6 +28,7 @@
 | 生成参数 | 生图尺寸、视频分辨率（480P/720P/1080P）可选；视频时长支持模型范围内任意整数（wan3.0-video 2–30 秒，happywan 2–45 秒） |
 | Agent | OpenAI 兼容 `chat/completions` + function calling，默认最多 64 轮工具循环（设置可调）；支持 15 个可切换模型、5 档思考强度、图片上传、Markdown 渲染（含表格）；工具可新建并命名画布、选择内置参考音色、读写尺寸 / 分辨率 / 时长 / 模型 / 音色等画布参数；`web_search` 可调用百炼联网检索；按 token 级上下文窗口（默认 400k，可调 200k–1M）自动裁剪旧工具结果并压缩为检查点摘要，支持 `load_skill` 技能按需加载 |
 | 对话 | 发送后立即显示用户消息（成功前不落盘）；后台继续执行，离开 Agent 页面再进入仍能看到进行中或已完成的结果；多轮记忆；可查看、切换、删除历史对话；消息气泡下方支持复制、重新生成与编辑上一条（重新编辑入口在最新用户消息下方），正文支持长按选择部分文字 |
+| 文档解析 | Agent 输入区可上传 PDF / Word（.docx）/ Markdown / TXT；MD/TXT/DOCX 本地解析为 Markdown，PDF 调用百炼 PDF 理解一次性解析（支持扫描件）；解析文本存本机并随对应消息注入上下文，单文档最多保留 60,000 字 |
 | 技能 | 内置 HappyWan PE、Wan3.0 社区经验、短剧分镜师、分镜转视频、角色设定师、口播编导、爆款复刻；支持导入/下载 `.md` 与 JSON |
 | 原子工具 | 独立生图 / 生视频 / 配音 / 转写页面，产物自动存本地并自动进入资产库，可一键加入画布 |
 | 资产库 | 底部「资产」Tab 全局汇总工具产物、画布生成版本、文本和本地导入；按图片 / 视频 / 音频 / 文本筛选，支持搜索、收藏、重命名、删除；可一键插入任意作品画布，内置 7 个官方音色 |
@@ -44,7 +45,7 @@
 - STT：`qwen-audio-3.0-asr-flash`（本地音频 Base64 直传，≤10MB / 5 分钟）
 - Agent：`qwen3.8-max` 默认，另有 `qwen4-max`、`qwen3.7-max`、`qwen3.7-plus`、`qwen3.8-flash`、`qwen3.6-flash`、`glm-5.4`、`glm-5.3`、`glm-5.2`、`deepseek-v4-pro`、`deepseek-v4-pro-0813`、`deepseek-v4-flash-0731`、`deepseek-v4.1-flash`、`deepseek-v4.1-flash-1017` 与 `auto`
 - 思考强度：关闭 / 低 / 中 / 高 / 极高，对应 `enable_thinking=false` 或 `reasoning_effort=low|medium|high|xhigh`；GLM 部分型号强制思考，自动省略关闭参数
-- 工具辅助模型：默认 `qwen3.8-flash`，用于 `web_search` 联网检索；设置里可改为任意支持 `enable_search` 的模型（Qwen3.6 及以后、Qwen4、DeepSeek V4 系列）
+- 工具辅助模型：默认 `qwen3.8-flash`，用于 `web_search` 联网检索与 PDF 上传解析；设置里可改为任意支持 `enable_search` / PDF 理解的模型（Qwen3.6 及以后、Qwen4、DeepSeek V4 系列等）
 
 ## Agent 联网检索
 
@@ -54,6 +55,17 @@
 - 使用独立的「工具辅助模型」（默认 `qwen3.8-flash`），即使 Agent 主模型是 GLM / Kimi 也能联网；如果没有可用模型会回退到默认辅助模型
 - Chat Completions 协议不返回结构化来源列表，工具结果是检索后的归纳摘要（≤600 字），并附带 `search_count`；计数为 0 时提示模型可能未实际联网或触发限流
 - 回答时由主模型整合检索摘要；搜索按百炼联网搜索计费，主账号首次有 2000 次免费额度，之后按策略计费，单账号默认 15 RPS
+
+## 上传文档解析
+
+Agent 输入区左下角「+」可添加图片或文档。文档在**上传时解析一次**，结果保存为项目媒体目录里的 Markdown 文本；之后每轮请求直接从本地文件读取并注入，不会重复上传原文件：
+
+- **Markdown / TXT**：本地读取，自动识别 UTF-8 / UTF-16 / GB18030 编码
+- **Word（.docx）**：本地解压 `word/document.xml`，还原标题、段落、换行与表格为 Markdown；旧版 `.doc` 暂不支持，会提示另存为 `.docx` 或 PDF
+- **PDF**：优先调用百炼 PDF 理解（兼容模式 Chat Completions 的 `file` 内容块，`file_data` Base64 直传 + `filename`），使用工具辅助模型（默认 `qwen3.8-flash`）一次解析成 Markdown；支持扫描件 OCR，按页计费（0.02 元/页 + 模型 tokens），单文件本地上限 10MB（百炼上限 150MB / 256 页），最长等待 300 秒。若网关或模型不接受 `file` 内容块（例如部分 Token Plan / 兼容网关场景），自动改用系统 `PdfRenderer` 本地逐页渲染（最多 60 页），按每批 3 页交给视觉模型提取 Markdown；兜底路径只消耗视觉模型 tokens，普通 Key 与 Token Plan Key 均可使用
+- 解析期间输入区显示「正在解析…」并禁止发送；解析结果以 `<attached_document name="文件名" chars="N" [truncated="true"]>` 附在用户消息末尾（环境快照之后），过长时保留前 60,000 字并提示截断
+- 只发文档不写文字时，自动使用「请阅读并解析这份文档，概括主要内容。」作为消息正文
+- 文档元数据（原文件名、字数、是否截断）写入聊天记录；新建画布/复制作品时解析后的文本会随附件一起复制
 
 ## Agent 上下文与压缩
 
@@ -136,6 +148,7 @@ allowed-tools: get_canvas, add_node, connect_nodes, run_node, generate_image, ge
 
 - 作品、素材、技能、聊天记录：`filesDir/yingge/`（应用私有目录，卸载即删）
 - 资产库索引：`filesDir/yingge/assets/index.json`；导入/工具产物文件在 `filesDir/yingge/library/`
+- 上传文档：解析后的 Markdown 文本保存在 `filesDir/yingge/media/<作品id>/`，不保留原 PDF/DOCX 文件；PDF 仅在上传解析时上传百炼一次
 - 资产收录规则：工具产物自动入库；画布生成版本自动登记但只引用作品原文件，不重复占空间；节点里点「存入资产库」或「把转写存入资产库」会复制一份，删除来源作品后仍保留
 - 从资产库插入素材到其他作品时会复制一份到目标作品；删除资产库里的引用条目不会删除来源作品原素材
 - API Key：构建期注入 `BuildConfig`，应用内覆盖值存在本机 `SharedPreferences`
@@ -156,6 +169,8 @@ Kotlin 1.9.24 · Jetpack Compose (BOM 2024.10) · Material 3 · Navigation Compo
 - 对话交互实测：发送后立即显示用户消息与「发送中」状态；消息下方复制 / 重新生成 / 编辑上一条；长按回复可选择部分文字
 - Agent 工具实测：`get_canvas` 读取分辨率/时长等参数，`update_node` 成功把视频节点改为 1080P、7 秒且未触发执行
 - Agent 联网检索实测（本地模拟服务）：`web_search` 在工具列表中且技能白名单下仍可用；辅助模型默认为 `qwen3.8-flash`，请求携带 `enable_search: true`、`forced_search: true`、`search_strategy: max`、`freshness: 7` 与 `include_tool_usage: true`；返回摘要与 `search_count` 进入工具消息并由主模型继续整理
+- 文档解析实测（模拟器 + 本地模拟服务）：上传 `sample.md`（32 字）、`sample.docx`（98 字，标题/段落/表格还原为 Markdown）、`sample.pdf`（辅助模型 `qwen3.8-flash` 携带 `file_data` Base64、`filename`、`include_tool_usage`、`max_tokens` 一次解析出 129 字 Markdown）、`big.txt`（截断为 60,024 字并带 `truncated="true"`）；每次发送只在对应消息中注入 `<attached_document>`，`old.doc` 显示明确的不支持提示，附件元数据持久化到项目 JSON
+- PDF 兜底实测（本地模拟服务对 `fallback.pdf` 的 `file` 内容块返回 400）：自动用 `PdfRenderer` 渲染 2 页并转成 `image_url`，以 `qwen3.8-flash` 视觉请求分页提取，得到 89 字 Markdown 并正常注入对话
 - 上下文引擎模拟器实测（本地模拟 OpenAI 兼容服务）：请求保持稳定 `system + tools + append-only transcript`，旧工具结果按上限 head/tail 截断；技能以 `<skill_content>` 注入且 `load_skill` 可用；超过 200k 预算自动裁剪并触发检查点摘要，压缩后保留受保护技能、不拆开 tool_calls 组，检查点持久化并在下一轮复用；新建画布后对话与压缩状态成功复制
 - 技能实测：HappyWan PE / Wan3.0 内置技能安装、卸载、重启后状态保持，`SKILL.md` 格式说明与 `.md` 导出入口
 - 参考资产实测：音频节点连线到生视频节点后出现 `@音频1` 插入 chip，点击写入提示词
@@ -170,6 +185,7 @@ Kotlin 1.9.24 · Jetpack Compose (BOM 2024.10) · Material 3 · Navigation Compo
 app/src/main/java/com/yingge/frame/
 ├── cloud/CloudAigc.kt        # 生图 / 视频 / TTS / STT / LLM
 ├── data/                     # 模型、存储、资产库、仓库、技能
+├── data/DocumentParser.kt    # 上传文档解析（MD/TXT/DOCX 本地，PDF 百炼 PDF 理解）
 ├── agent/AgentEngine.kt      # function calling 编排循环
 ├── agent/ContextAssembler.kt # system / 消息信封 / 请求组装与压缩边界
 ├── agent/ContextCompactor.kt # token 预算、工具结果裁剪与检查点摘要

@@ -35,7 +35,7 @@ class ContextCompactor(
         val prunedCount: Int
     )
 
-    private val imageCache = HashMap<String, String>()
+    private val fileCache = HashMap<String, String>()
 
     suspend fun ensureWithinBudget(
         working: List<ChatMessage>,
@@ -167,11 +167,11 @@ class ContextCompactor(
             visible = visible,
             mediaFile = mediaFile,
             prunedContent = pruned,
-            imageCache = imageCache
+            fileCache = fileCache
         )
 
     private fun costOf(msg: ChatMessage): Int {
-        val o = ContextAssembler.toModelMessage(projectId, msg, mediaFile, emptyMap(), imageCache) ?: return 0
+        val o = ContextAssembler.toModelMessage(projectId, msg, mediaFile, emptyMap(), fileCache) ?: return 0
         return TokenMeter.estimateMessage(o)
     }
 
