@@ -17,6 +17,7 @@ class ProjectStore(context: Context) {
     private val libraryDir = File(root, "library")
     private val assetsDir = File(root, "assets")
     private val assetIndexFile = File(assetsDir, "index.json")
+    private val prefs = context.getSharedPreferences("yingge_projects", Context.MODE_PRIVATE)
 
     init {
         projectsDir.mkdirs()
@@ -26,6 +27,15 @@ class ProjectStore(context: Context) {
     }
 
     fun projectFile(id: String) = File(projectsDir, "$id.json")
+
+    /** 最后一次打开/新建的画布 id，用于冷启动后恢复当前画布（Home → Agent 对应它）。 */
+    fun lastOpenedProjectId(): String? = prefs.getString("last_opened_project_id", null)
+
+    fun setLastOpenedProjectId(id: String?) {
+        prefs.edit().apply {
+            if (id.isNullOrBlank()) remove("last_opened_project_id") else putString("last_opened_project_id", id)
+        }.apply()
+    }
 
     fun mediaDir(projectId: String) = File(mediaRoot, projectId).apply { mkdirs() }
 

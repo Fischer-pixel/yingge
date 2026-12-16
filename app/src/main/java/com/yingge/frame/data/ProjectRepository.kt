@@ -39,8 +39,24 @@ class ProjectRepository(
     private var saveJob: Job? = null
 
     init {
-        scope.launch { _projects.value = store.listProjects() }
+        scope.launch {
+            val list = store.listProjects()
+            _projects.value = list
+            val lastId = store.lastOpenedProjectId()
+            val restored = lastId?.let { id -> list.firstOrNull { it.id == id } ?: store.load(id) }
+                ?: list.firstOrNull()
+            if (restored != null) {
+                _current.value = sanitizeInterrupted(restored)
+                store.setLastOpenedProjectId(restored.id)
+            } else if (lastId != null) {
+                store.setLastOpenedProjectId(null)
+            }
+        }
     }
+
+    private fun sanitizeInterrupted(p: Project): Project = p.copy(nodes = p.nodes.map {
+        if (it.status == NodeStatus.RUNNING) it.copy(status = NodeStatus.IDLE, statusText = "已中断") else it
+    })
 
     fun mediaFile(projectId: String, name: String?): File? = store.mediaFile(projectId, name)
 
@@ -65,6 +81,7 @@ class ProjectRepository(
         store.save(t)
         _projects.value = (listOf(t) + _projects.value).sortedByDescending { it.updatedAt }
         _current.value = t
+        store.setLastOpenedProjectId(t.id)
         return t
     }
 
@@ -73,14 +90,13 @@ class ProjectRepository(
         flushPendingSaves()
         val p = store.load(id) ?: _projects.value.firstOrNull { it.id == id } ?: return
         // 上次进程被杀时残留的「运行中」状态没有任务在跑，打开时复位
-        val clean = p.copy(nodes = p.nodes.map {
-            if (it.status == NodeStatus.RUNNING) it.copy(status = NodeStatus.IDLE, statusText = "已中断") else it
-        })
-        _current.value = clean
+        _current.value = sanitizeInterrupted(p)
+        store.setLastOpenedProjectId(id)
     }
 
     fun closeProject() {
         _current.value = null
+        store.setLastOpenedProjectId(null)
     }
 
     suspend fun renameProject(id: String, name: String) {
@@ -94,7 +110,12 @@ class ProjectRepository(
         store.delete(id)
         assets.removeProjectAssets(id)
         _projects.value = _projects.value.filterNot { it.id == id }
-        if (_current.value?.id == id) _current.value = null
+        if (_current.value?.id == id) {
+            _current.value = null
+            store.setLastOpenedProjectId(null)
+        } else if (store.lastOpenedProjectId() == id) {
+            store.setLastOpenedProjectId(null)
+        }
     }
 
     suspend fun duplicateProject(id: String) {

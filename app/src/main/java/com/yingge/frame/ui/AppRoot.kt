@@ -28,22 +28,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.yingge.frame.FrameApp
 import com.yingge.frame.ui.agent.AgentScreen
 import com.yingge.frame.ui.assets.AssetLibraryScreen
+import com.yingge.frame.ui.canvas.CanvasListScreen
 import com.yingge.frame.ui.canvas.CanvasScreen
 import com.yingge.frame.ui.components.AppBackground
 import com.yingge.frame.ui.home.HomeScreen
@@ -57,7 +54,6 @@ import com.yingge.frame.ui.theme.TextSecondary
 import com.yingge.frame.ui.theme.TextTertiary
 import com.yingge.frame.ui.theme.Violet
 import com.yingge.frame.ui.tools.ToolsScreen
-import kotlinx.coroutines.launch
 
 data class NavItem(val route: String, val label: String, val icon: ImageVector)
 
@@ -73,15 +69,24 @@ val navItems = listOf(
 @Composable
 fun AppRoot() {
     val nav = rememberNavController()
-    val context = LocalContext.current
-    val app = context.applicationContext as FrameApp
-    val scope = rememberCoroutineScope()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "home"
-    val showBar = route in setOf("home", "assets", "agent", "tools")
+    val showBar = route in setOf("home", "canvas", "assets", "agent", "tools")
     val imeVisible = WindowInsets.isImeVisible
     // 键盘弹出时底部栏被键盘盖住，不再给内容区预留底部栏高度，否则输入框和键盘之间会空一截
     val showBottomBar = showBar && !imeVisible
+
+    fun navigateTab(target: String) {
+        nav.navigate(target) {
+            popUpTo("home") { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun openCanvasEditor() {
+        nav.navigate("canvas_editor")
+    }
 
     AppBackground {
         Scaffold(
@@ -90,21 +95,7 @@ fun AppRoot() {
             bottomBar = {
                 if (showBottomBar) {
                     BottomBar(route = route) { item ->
-                        if (item.route == "canvas") {
-                            scope.launch {
-                                if (app.repo.current.value == null) {
-                                    val latest = app.store.listProjects().firstOrNull()
-                                    if (latest != null) app.repo.openProject(latest.id)
-                                }
-                                nav.navigate("canvas")
-                            }
-                        } else {
-                            nav.navigate(item.route) {
-                                popUpTo("home") { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }
+                        navigateTab(item.route)
                     }
                 }
             }
@@ -118,28 +109,31 @@ fun AppRoot() {
             ) {
                 composable("home") {
                     HomeScreen(
-                        onOpenCanvas = { nav.navigate("canvas") },
+                        onOpenCanvas = { openCanvasEditor() },
                         onOpenAgent = { nav.navigate("agent") },
                         onOpenSkills = { nav.navigate("skills") },
                         onOpenSettings = { nav.navigate("settings") }
                     )
                 }
                 composable("canvas") {
+                    CanvasListScreen(onOpenCanvas = { openCanvasEditor() })
+                }
+                composable("canvas_editor") {
                     CanvasScreen(onBack = { nav.popBackStack() })
                 }
                 composable("assets") {
                     AssetLibraryScreen(
-                        onOpenCanvas = { nav.navigate("canvas") }
+                        onOpenCanvas = { openCanvasEditor() }
                     )
                 }
                 composable("agent") {
                     AgentScreen(
-                        onOpenCanvas = { nav.navigate("canvas") },
+                        onOpenCanvas = { navigateTab("canvas") },
                         onOpenSkills = { nav.navigate("skills") }
                     )
                 }
                 composable("tools") {
-                    ToolsScreen(onOpenCanvas = { nav.navigate("canvas") })
+                    ToolsScreen(onOpenCanvas = { openCanvasEditor() })
                 }
                 composable("skills") {
                     SkillsScreen(onBack = { nav.popBackStack() })
