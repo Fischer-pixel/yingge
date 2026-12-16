@@ -262,9 +262,17 @@ class AgentSession(
                 liveEvents.add(msg)
                 _liveTools.value = liveEvents.toList()
             }
+            val docTools = mutableListOf<ChatMessage>()
+            var currentUser = userMessage
             try {
                 // 执行链路第一步：解析本轮携带的文档（本地解析 / 云端 PDF 理解）
-                val (effectiveUser, docTools) = prepareDocuments(projectId, userMessage) { emitLive(it) }
+                val (preparedUser, parsedTools) = prepareDocuments(projectId, userMessage) { msg ->
+                    docTools.add(msg)
+                    emitLive(msg)
+                }
+                currentUser = preparedUser
+                docTools.clear()
+                docTools.addAll(parsedTools)
                 _liveNote.value = null
 
                 val skill = skillId?.let { id ->
@@ -275,7 +283,7 @@ class AgentSession(
                     priorMessages = priorMessages,
                     compactionSummary = compactionSummary,
                     compactedThroughId = compactedThroughId,
-                    userMessage = effectiveUser,
+                    userMessage = currentUser,
                     skill = skill
                 ) { event ->
                     emitLive(
@@ -289,6 +297,7 @@ class AgentSession(
                     if (event.projectId != null) _runProjectId.value = event.projectId
                 }
                 val targetProjectId = result.projectId
+                val effectiveUser = currentUser
                 if (mode == TurnMode.ReplaceLast) {
                     val ordered = result.turnMessages.toMutableList()
                     val userIdx = ordered.indexOfFirst { it.id == effectiveUser.id }
@@ -326,7 +335,16 @@ class AgentSession(
                 _editingLast.value = false
                 _liveTools.value = emptyList()
                 _liveNote.value = null
-                _error.value = "没能完成：${e.message ?: "未知错误"}\n\n检查网络或到「设置」确认 API Key。"
+                persistFailure(
+                    sourceProjectId = projectId,
+                    currentUser = currentUser,
+                    docTools = docTools,
+                    mode = mode,
+                    dropSourceConversationOnSwitch = dropSourceConversationOnSwitch,
+                    fallbackSummary = compactionSummary,
+                    fallbackThrough = compactedThroughId,
+                    error = e
+                )
             } finally {
                 if (turn == turnSeq) {
                     _running.value = false
@@ -335,6 +353,56 @@ class AgentSession(
                     _liveNote.value = null
                 }
             }
+        }
+    }
+
+    /**
+     * 失败也写进会话：保留已完成步骤与报错消息，用户可发「请继续」接着做；
+     * 重新编辑上一条时会把这一轮（含失败轨迹）整体替换掉。
+     */
+    private suspend fun persistFailure(
+        sourceProjectId: String,
+        currentUser: ChatMessage,
+        docTools: List<ChatMessage>,
+        mode: TurnMode,
+        dropSourceConversationOnSwitch: Boolean,
+        fallbackSummary: String,
+        fallbackThrough: String?,
+        error: Exception
+    ) {
+        val runError = error as? AgentRunException
+        val targetProjectId = runError?.projectId ?: sourceProjectId
+        val summary = runError?.compactionSummary ?: fallbackSummary
+        val through = runError?.compactedThroughId ?: fallbackThrough
+        val partialTurn = runError?.partialTurnMessages.orEmpty()
+        val detail = error.message?.trim().orEmpty().ifBlank { "未知错误" }
+        val errorMessage = ChatMessage(
+            role = "assistant",
+            content = "⚠️ 执行失败：$detail\n\n可以发送「请继续」从当前进度接着执行，或点击上一条消息的重新编辑。",
+            toolState = "error"
+        )
+        if (mode == TurnMode.ReplaceLast) {
+            val persistedUser = repo.findMessage(targetProjectId, currentUser.id) ?: currentUser
+            val ordered = partialTurn.toMutableList()
+            if (ordered.none { it.id == persistedUser.id }) ordered.add(persistedUser)
+            val userIdx = ordered.indexOfFirst { it.id == persistedUser.id }
+            if (userIdx >= 0) ordered.addAll(userIdx + 1, docTools) else ordered.addAll(0, docTools)
+            ordered.add(errorMessage)
+            repo.replaceLastExchange(targetProjectId, ordered, summary, through)
+        } else {
+            if (targetProjectId != sourceProjectId) {
+                repo.copyAttachmentsToProject(sourceProjectId, targetProjectId, currentUser.attachments)
+                repo.revertPersistedUser(sourceProjectId, currentUser.id, dropSourceConversationOnSwitch)
+            }
+            val engineTail = partialTurn.filterNot { it.id == currentUser.id }
+            val tail = engineTail.filter { it.role == "skill" } +
+                docTools +
+                engineTail.filterNot { it.role == "skill" } +
+                errorMessage
+            repo.appendTurnTail(targetProjectId, tail, summary, through)
+        }
+        if (repo.findMessage(targetProjectId, errorMessage.id) == null) {
+            _error.value = errorMessage.content
         }
     }
 

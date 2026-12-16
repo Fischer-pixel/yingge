@@ -78,6 +78,7 @@ object ContextAssembler {
             appendLine("参考音色用 add_reference_audio 或 generate_video.reference_audio（内置音色或公网音频 URL），提示词里用 @音频1 引用。")
             appendLine("每条用户消息里的 <environment_context> 携带当前时间/时区与画布快照（节点/连线/参数）；设备档案在 system 的 <device_profile> 中。回答涉及“现在/今天”的问题时以其中的当前时间为准，需要最新画布详情时调用 get_canvas。")
             appendLine("需要最新信息、实时数据（新闻、天气、价格、赛事等）或你不确定的事实时，调用 web_search 联网检索（可指定 freshness_days）；回答时区分检索结果与自身推断，不要编造来源，检索失败要如实说明。")
+            appendLine("如果上一轮执行失败或中断，用户说「请继续」或要求接着做时，结合上文失败信息与最新画布快照从上次进度继续完成原任务，先核对已有节点与结果，避免重复创建或重复执行已经完成的步骤；不确定时调用 get_canvas。")
             appendLine("用户可上传图片与文档（PDF / Word .docx / Markdown / TXT）；文档会解析成正文附在用户消息末尾的 <attached_document name=\"文件名\"> 标签里（过长时带截断说明）。回答文档相关问题时基于这些正文，引用时说明文件名，不要声称读取了未提供的文件。")
             appendLine()
             appendLine("# 可用技能（SKILL.md 目录摘要）")

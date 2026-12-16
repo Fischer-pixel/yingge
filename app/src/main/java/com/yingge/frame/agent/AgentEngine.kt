@@ -17,6 +17,19 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
+ * 执行链路中途失败时携带已产生的合法步骤消息，供会话层把失败轨迹与报错落盘。
+ * partialTurnMessages 只包含完整的 assistant(tool_calls)+tool 组，不含悬空调用。
+ */
+class AgentRunException(
+    message: String,
+    val partialTurnMessages: List<ChatMessage>,
+    val projectId: String,
+    val compactionSummary: String,
+    val compactedThroughId: String?,
+    cause: Throwable? = null
+) : Exception(message, cause)
+
+/**
  * Agent 编排循环：OpenAI 兼容 function calling，工具直接操作本地画布。
  * 请求范式：稳定 system + tools + append-only transcript；
  * 历史消息原样回放（含 assistant tool_calls 与 tool 结果），超预算时由 ContextCompactor 压缩。
@@ -105,96 +118,109 @@ class AgentEngine(
             curThrough = null
         }
 
-        var finalText = ""
-        var rounds = 0
-        while (rounds < maxRounds) {
-            rounds++
-            var outcome = compactor.ensureWithinBudget(working.toList(), curSummary, curThrough)
-            curSummary = outcome.summary
-            curThrough = outcome.compactedThroughId
-            val resp = try {
-                callChat(outcome, settings, toolsJson, maxOutputTokens, meter)
-            } catch (e: CloudAigc.ApiException) {
-                if (!isContextOverflow(e.message.orEmpty())) throw e
-                val forced = compactor.ensureWithinBudget(
-                    working.toList(), curSummary, curThrough, force = true
-                )
-                if (forced.messages.toString() == outcome.messages.toString()) throw e
-                curSummary = forced.summary
-                curThrough = forced.compactedThroughId
-                callChat(forced, settings, toolsJson, maxOutputTokens, meter)
-            }
-            val message = resp.optJSONArray("choices")
-                ?.optJSONObject(0)
-                ?.optJSONObject("message")
-                ?: throw IllegalStateException(resp.optString("message", "模型未返回结果"))
-            val content = message.optString("content", "")
-            val toolCalls = message.optJSONArray("tool_calls")
-            val hasToolCalls = toolCalls != null && toolCalls.length() > 0
+        try {
+            var finalText = ""
+            var rounds = 0
+            while (rounds < maxRounds) {
+                rounds++
+                var outcome = compactor.ensureWithinBudget(working.toList(), curSummary, curThrough)
+                curSummary = outcome.summary
+                curThrough = outcome.compactedThroughId
+                val resp = try {
+                    callChat(outcome, settings, toolsJson, maxOutputTokens, meter)
+                } catch (e: CloudAigc.ApiException) {
+                    if (!isContextOverflow(e.message.orEmpty())) throw e
+                    val forced = compactor.ensureWithinBudget(
+                        working.toList(), curSummary, curThrough, force = true
+                    )
+                    if (forced.messages.toString() == outcome.messages.toString()) throw e
+                    curSummary = forced.summary
+                    curThrough = forced.compactedThroughId
+                    callChat(forced, settings, toolsJson, maxOutputTokens, meter)
+                }
+                val message = resp.optJSONArray("choices")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("message")
+                    ?: throw IllegalStateException(resp.optString("message", "模型未返回结果"))
+                val content = message.optString("content", "")
+                val toolCalls = message.optJSONArray("tool_calls")
+                val hasToolCalls = toolCalls != null && toolCalls.length() > 0
 
-            if (!hasToolCalls) {
-                finalText = content.ifBlank { "已完成。" }
-                val assistantMsg = ChatMessage(role = "assistant", content = finalText)
+                if (!hasToolCalls) {
+                    finalText = content.ifBlank { "已完成。" }
+                    val assistantMsg = ChatMessage(role = "assistant", content = finalText)
+                    working.add(assistantMsg)
+                    turnMessages.add(assistantMsg)
+                    break
+                }
+
+                for (i in 0 until toolCalls!!.length()) {
+                    val call = toolCalls.optJSONObject(i) ?: continue
+                    if (call.optString("id").isBlank()) call.put("id", UUID.randomUUID().toString())
+                }
+                val assistantMsg = ChatMessage(
+                    role = "assistant",
+                    content = content,
+                    toolCallsJson = toolCalls.toString()
+                )
                 working.add(assistantMsg)
                 turnMessages.add(assistantMsg)
-                break
-            }
 
-            for (i in 0 until toolCalls!!.length()) {
-                val call = toolCalls.optJSONObject(i) ?: continue
-                if (call.optString("id").isBlank()) call.put("id", UUID.randomUUID().toString())
-            }
-            val assistantMsg = ChatMessage(
-                role = "assistant",
-                content = content,
-                toolCallsJson = toolCalls.toString()
-            )
-            working.add(assistantMsg)
-            turnMessages.add(assistantMsg)
-
-            for (i in 0 until toolCalls.length()) {
-                val call = toolCalls.optJSONObject(i) ?: continue
-                val callId = call.optString("id")
-                val fn = call.optJSONObject("function")
-                val name = fn?.optString("name").orEmpty()
-                val args = runCatching {
-                    JSONObject(fn?.optString("arguments", "{}").orEmpty().ifBlank { "{}" })
-                }.getOrDefault(JSONObject())
-                val result = if (name !in names) {
-                    """{"ok":false,"error":"工具未授权或不存在"}"""
-                } else {
-                    try {
-                        executeTool(name, args)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        """{"ok":false,"error":${JSONObject.quote(e.message ?: "执行失败")}}"""
+                for (i in 0 until toolCalls.length()) {
+                    val call = toolCalls.optJSONObject(i) ?: continue
+                    val callId = call.optString("id")
+                    val fn = call.optJSONObject("function")
+                    val name = fn?.optString("name").orEmpty()
+                    val args = runCatching {
+                        JSONObject(fn?.optString("arguments", "{}").orEmpty().ifBlank { "{}" })
+                    }.getOrDefault(JSONObject())
+                    val result = if (name !in names) {
+                        """{"ok":false,"error":"工具未授权或不存在"}"""
+                    } else {
+                        try {
+                            executeTool(name, args)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            """{"ok":false,"error":${JSONObject.quote(e.message ?: "执行失败")}}"""
+                        }
                     }
+                    val parsed = runCatching { JSONObject(result) }.getOrNull()
+                    val ok = parsed?.optBoolean("ok", false) ?: false
+                    val switchedProject = if (name == "create_canvas" && ok) {
+                        parsed?.optString("project_id").orEmpty().ifBlank { null }
+                    } else null
+                    if (switchedProject != null) workingProjectId = switchedProject
+                    val toolMsg = ChatMessage(
+                        role = "tool",
+                        content = summarize(result),
+                        toolName = name.ifBlank { "unknown" },
+                        toolState = if (ok) "done" else "error",
+                        toolCallId = callId,
+                        modelContent = ToolResultTruncator.truncate(result, budget.toolCap)
+                    )
+                    working.add(toolMsg)
+                    turnMessages.add(toolMsg)
+                    onTool(ToolEvent(name, toolMsg.content, ok, switchedProject))
                 }
-                val parsed = runCatching { JSONObject(result) }.getOrNull()
-                val ok = parsed?.optBoolean("ok", false) ?: false
-                val switchedProject = if (name == "create_canvas" && ok) {
-                    parsed?.optString("project_id").orEmpty().ifBlank { null }
-                } else null
-                if (switchedProject != null) workingProjectId = switchedProject
-                val toolMsg = ChatMessage(
-                    role = "tool",
-                    content = summarize(result),
-                    toolName = name.ifBlank { "unknown" },
-                    toolState = if (ok) "done" else "error",
-                    toolCallId = callId,
-                    modelContent = ToolResultTruncator.truncate(result, budget.toolCap)
-                )
-                working.add(toolMsg)
-                turnMessages.add(toolMsg)
-                onTool(ToolEvent(name, toolMsg.content, ok, switchedProject))
             }
+            if (finalText.isBlank()) {
+                finalText = "工具调用已达 $rounds 轮上限，请到画布查看结果，或继续吩咐我下一步。"
+                turnMessages.add(ChatMessage(role = "assistant", content = finalText))
+            }
+            return RunResult(finalText, workingProjectId, turnMessages.toList(), curSummary, curThrough)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw AgentRunException(
+                message = e.message?.trim()?.ifBlank { null } ?: "未知错误",
+                partialTurnMessages = turnMessages.toList(),
+                projectId = workingProjectId,
+                compactionSummary = curSummary,
+                compactedThroughId = curThrough,
+                cause = e
+            )
         }
-        if (finalText.isBlank()) {
-            finalText = "工具调用已达 $rounds 轮上限，请到画布查看结果，或继续吩咐我下一步。"
-            turnMessages.add(ChatMessage(role = "assistant", content = finalText))
-        }
-        return RunResult(finalText, workingProjectId, turnMessages.toList(), curSummary, curThrough)
     }
 
     private suspend fun callChat(

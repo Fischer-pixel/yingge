@@ -1135,13 +1135,19 @@ private fun MessageBubble(
         else -> Row(Modifier.fillMaxWidth()) {
             AssistantAvatar()
             Spacer(Modifier.width(8.dp))
+            val isError = message.toolState == "error"
+            val shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp)
             Column(Modifier.fillMaxWidth(0.9f)) {
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp))
-                        .background(Surface1)
-                        .border(1.dp, Stroke.copy(alpha = 0.7f), RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp))
+                        .clip(shape)
+                        .background(if (isError) Red.copy(alpha = 0.10f) else Surface1)
+                        .border(
+                            1.dp,
+                            if (isError) Red.copy(alpha = 0.35f) else Stroke.copy(alpha = 0.7f),
+                            shape
+                        )
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     SelectionContainer {

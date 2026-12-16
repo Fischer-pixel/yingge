@@ -366,6 +366,14 @@ class ProjectRepository(
         }
     }
 
+    fun findMessage(projectId: String, messageId: String): ChatMessage? {
+        val p = projectById(projectId) ?: return null
+        p.conversations.forEach { c ->
+            c.messages.firstOrNull { it.id == messageId }?.let { return it }
+        }
+        return null
+    }
+
     /** 文档在执行链路解析完成后，更新已落盘用户消息里的附件元数据。 */
     fun updateMessageAttachments(projectId: String, messageId: String, attachments: List<ChatAttachment>) {
         val p = projectById(projectId) ?: return
