@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import com.yingge.frame.FrameApp
 import com.yingge.frame.agent.AgentSession
+import com.yingge.frame.agent.VoiceInputManager
 import com.yingge.frame.data.ChatAttachment
 import com.yingge.frame.data.ChatMessage
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +15,7 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     private val frameApp = app as FrameApp
     private val session = frameApp.agent
+    private val voice = frameApp.voice
 
     val running: StateFlow<Boolean> = session.running
     val runProjectId: StateFlow<String?> = session.runProjectId
@@ -25,6 +27,8 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
     val liveNote: StateFlow<String?> = session.liveNote
     val editingLast: StateFlow<Boolean> = session.editingLast
     val editText: StateFlow<String?> = session.editText
+    val voiceState: StateFlow<VoiceInputManager.State> = voice.state
+    val voiceDraft: StateFlow<String?> = voice.draft
 
     fun selectSkill(id: String?) = session.selectSkill(id)
 
@@ -48,7 +52,24 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     fun consumeEditText() = session.consumeEditText()
 
-    fun send(text: String) = session.send(text)
+    fun startVoiceInput(): Boolean = voice.start()
+
+    fun finishVoiceInput() = voice.finish()
+
+    fun cancelVoiceInput() = voice.cancel()
+
+    fun dismissVoiceError() = voice.dismissError()
+
+    fun reportVoicePermissionDenied() = voice.reportPermissionDenied()
+
+    fun consumeVoiceDraft() = voice.consumeDraft()
+
+    fun onAgentScreenLeave() = voice.cancelRecording()
+
+    fun send(text: String) {
+        voice.cancelRecording()
+        session.send(text)
+    }
 
     fun regenerate() = session.regenerate()
 
@@ -58,13 +79,25 @@ class AgentViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stop() = session.stop()
 
-    fun newConversation() = session.newConversation()
+    fun newConversation() {
+        voice.cancel()
+        session.newConversation()
+    }
 
-    fun selectConversation(id: String) = session.selectConversation(id)
+    fun selectConversation(id: String) {
+        voice.cancel()
+        session.selectConversation(id)
+    }
 
     fun deleteConversation(id: String) = session.deleteConversation(id)
 
-    fun deleteCurrentConversation() = session.deleteCurrentConversation()
+    fun deleteCurrentConversation() {
+        voice.cancel()
+        session.deleteCurrentConversation()
+    }
 
-    fun clearAllConversations() = session.clearAllConversations()
+    fun clearAllConversations() {
+        voice.cancel()
+        session.clearAllConversations()
+    }
 }

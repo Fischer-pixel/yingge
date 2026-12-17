@@ -1,7 +1,9 @@
 package com.yingge.frame.ui.agent
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.pm.PackageManager
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Stop
@@ -64,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,11 +85,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.yingge.frame.FrameApp
 import com.yingge.frame.agent.AgentSession
+import com.yingge.frame.agent.VoiceInputManager
 import com.yingge.frame.data.AGENT_MODELS
 import com.yingge.frame.data.ChatAttachment
 import com.yingge.frame.data.ChatMessage
@@ -111,11 +118,13 @@ import com.yingge.frame.ui.theme.TextTertiary
 import com.yingge.frame.ui.theme.Violet
 import com.yingge.frame.ui.theme.VioletDeep
 import java.io.File
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
-    val app = LocalContext.current.applicationContext as FrameApp
+    val context = LocalContext.current
+    val app = context.applicationContext as FrameApp
     val project by app.repo.current.collectAsStateWithLifecycle()
     val skills by app.skills.skills.collectAsStateWithLifecycle()
     val settings by app.settings.settings.collectAsStateWithLifecycle()
@@ -130,6 +139,8 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
     val runProjectId by vm.runProjectId.collectAsStateWithLifecycle()
     val editingLast by vm.editingLast.collectAsStateWithLifecycle()
     val editText by vm.editText.collectAsStateWithLifecycle()
+    val voiceState by vm.voiceState.collectAsStateWithLifecycle()
+    val voiceDraft by vm.voiceDraft.collectAsStateWithLifecycle()
     var input by rememberSaveable { mutableStateOf("") }
     var showDelete by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
@@ -158,6 +169,26 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
         ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) vm.attachDocument(uri) }
 
+    val voicePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) vm.startVoiceInput() else vm.reportVoicePermissionDenied()
+    }
+
+    fun onVoiceClick() {
+        when {
+            voiceState.recording -> vm.finishVoiceInput()
+            voiceState.recognizing -> Unit
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED -> vm.startVoiceInput()
+            else -> voicePermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { vm.onAgentScreenLeave() }
+    }
+
     LaunchedEffect(messages.size, liveTools.size, showRun, error, project?.id, liveNote) {
         val total = messages.size + (if (showRun) liveTools.size else 0) +
             (if (showRun) 1 else 0) + (if (error != null) 1 else 0)
@@ -167,6 +198,12 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
         editText?.let {
             input = it
             vm.consumeEditText()
+        }
+    }
+    LaunchedEffect(voiceDraft) {
+        voiceDraft?.let { spoken ->
+            input = appendVoiceText(input, spoken)
+            vm.consumeVoiceDraft()
         }
     }
     LaunchedEffect(skills) {
@@ -319,6 +356,15 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                 )
             }
 
+            if (voiceState.recording || voiceState.recognizing || voiceState.error != null) {
+                VoiceInputStrip(
+                    state = voiceState,
+                    onCancel = vm::cancelVoiceInput,
+                    onFinish = vm::finishVoiceInput,
+                    onDismissError = vm::dismissVoiceError
+                )
+            }
+
             if (editingLast) {
                 Row(
                     Modifier
@@ -373,9 +419,16 @@ fun AgentScreen(onOpenCanvas: () -> Unit, onOpenSkills: () -> Unit) {
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = "说出你想拍的镜头，或上传剧本 / 文档…",
+                    placeholder = "口述或输入你的需求，也可上传剧本 / 文档…",
                     minLines = 1,
-                    maxLines = 4
+                    maxLines = 4,
+                    trailingIcon = {
+                        VoiceMicButton(
+                            recording = voiceState.recording,
+                            recognizing = voiceState.recognizing,
+                            onClick = { onVoiceClick() }
+                        )
+                    }
                 )
                 Spacer(Modifier.width(10.dp))
                 if (running) {
@@ -848,6 +901,210 @@ private fun ErrorBubble(message: String, onDismiss: () -> Unit) {    Row(Modifie
             }
         }
     }
+}
+
+@Composable
+private fun VoiceMicButton(
+    recording: Boolean,
+    recognizing: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(
+                when {
+                    recording -> Red
+                    recognizing -> Surface2
+                    else -> Cyan.copy(alpha = 0.12f)
+                }
+            )
+            .clickable(enabled = !recognizing, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            recognizing -> CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                color = Cyan,
+                strokeWidth = 2.dp
+            )
+            recording -> Icon(
+                Icons.Outlined.Stop,
+                "完成录音",
+                tint = Color.White,
+                modifier = Modifier.size(17.dp)
+            )
+            else -> Icon(
+                Icons.Outlined.Mic,
+                "语音输入",
+                tint = Cyan,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VoiceInputStrip(
+    state: VoiceInputManager.State,
+    onCancel: () -> Unit,
+    onFinish: () -> Unit,
+    onDismissError: () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    when {
+        state.recording -> Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 6.dp)
+                .clip(shape)
+                .background(Red.copy(alpha = 0.10f))
+                .border(1.dp, Red.copy(alpha = 0.35f), shape)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(8.dp).background(Red, CircleShape))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "正在聆听 ${formatVoiceTime(state.elapsedMs)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextPrimary
+            )
+            Spacer(Modifier.width(10.dp))
+            VoiceWaveform(
+                levels = state.levels,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(22.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "取消",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onCancel)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Cyan)
+                    .clickable(onClick = onFinish)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.Check, null, tint = Ink, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("完成", style = MaterialTheme.typography.labelMedium, color = Ink)
+            }
+        }
+
+        state.recognizing -> Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 6.dp)
+                .clip(shape)
+                .background(Surface2.copy(alpha = 0.7f))
+                .border(1.dp, Stroke.copy(alpha = 0.6f), shape)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                color = Cyan,
+                strokeWidth = 2.dp
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                state.progress.ifBlank { "正在识别语音…" },
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "取消",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextTertiary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onCancel)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
+
+        state.error != null -> Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 6.dp)
+                .clip(shape)
+                .background(Red.copy(alpha = 0.10f))
+                .border(1.dp, Red.copy(alpha = 0.35f), shape)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Outlined.Warning, null, tint = Red, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                state.error.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = Red,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "知道了",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDismissError)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VoiceWaveform(levels: List<Float>, modifier: Modifier = Modifier) {
+    val bars = remember(levels) {
+        if (levels.size >= 14) levels.takeLast(14) else List(14 - levels.size) { 0f } + levels
+    }
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        bars.forEach { level ->
+            val boosted = (level * 3.2f).coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height((3f + boosted * 17f).dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Cyan.copy(alpha = if (level > 0.01f) 0.9f else 0.25f))
+            )
+        }
+    }
+}
+
+private fun formatVoiceTime(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0L)
+    return String.format(Locale.US, "%d:%02d", total / 60, total % 60)
+}
+
+private fun appendVoiceText(existing: String, spoken: String): String {
+    val text = spoken.trim()
+    if (text.isEmpty()) return existing
+    if (existing.isBlank()) return text
+    fun asciiWord(c: Char): Boolean = c.code < 128 && c.isLetterOrDigit()
+    val sep = if ((asciiWord(existing.last()) || existing.last().isWhitespace()) && asciiWord(text.first())) " " else ""
+    return existing.trimEnd() + sep + text
 }
 
 @Composable

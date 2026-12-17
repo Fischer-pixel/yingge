@@ -298,7 +298,8 @@ fun YinggeTextField(
     maxLines: Int = 6,
     singleLine: Boolean = false,
     visualTransformation: androidx.compose.ui.text.input.VisualTransformation =
-        androidx.compose.ui.text.input.VisualTransformation.None
+        androidx.compose.ui.text.input.VisualTransformation.None,
+    trailingIcon: (@Composable () -> Unit)? = null
 ) {
     Column(modifier) {
         if (label != null) {
@@ -314,6 +315,7 @@ fun YinggeTextField(
             },
             textStyle = MaterialTheme.typography.bodyLarge,
             visualTransformation = visualTransformation,
+            trailingIcon = trailingIcon,
             minLines = minLines,
             maxLines = maxLines,
             singleLine = singleLine,
