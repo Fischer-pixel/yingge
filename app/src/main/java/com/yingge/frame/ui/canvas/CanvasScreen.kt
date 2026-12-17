@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
@@ -66,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -136,6 +138,7 @@ fun CanvasScreen(onBack: () -> Unit) {
     var showRename by remember { mutableStateOf(false) }
     var pendingImportType by remember { mutableStateOf<NodeType?>(null) }
     var audioTargetId by remember { mutableStateOf<String?>(null) }
+    var showFinalCut by remember(p.id) { mutableStateOf(false) }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val type = pendingImportType
@@ -447,6 +450,14 @@ fun CanvasScreen(onBack: () -> Unit) {
                         }
                     )
                     DropdownMenuItem(
+                        text = { Text("合成成片", color = TextPrimary) },
+                        leadingIcon = { Icon(Icons.Outlined.Movie, null, tint = TextSecondary) },
+                        onClick = {
+                            showMenu = false
+                            showFinalCut = true
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("导出项目 JSON", color = TextPrimary) },
                         leadingIcon = { Icon(Icons.Outlined.Download, null, tint = TextSecondary) },
                         onClick = {
@@ -583,6 +594,21 @@ fun CanvasScreen(onBack: () -> Unit) {
                 AddChip(NodeType.TTS, addNew)
                 AddChip(NodeType.STT, addNew)
                 AddChip(NodeType.AUDIO, addNew)
+                Box(
+                    Modifier
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.horizontalGradient(listOf(Cyan.copy(alpha = 0.9f), Violet.copy(alpha = 0.9f))))
+                        .clickable { showFinalCut = true }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Movie, null, tint = Ink, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("合成成片", style = MaterialTheme.typography.labelMedium, color = Ink, fontWeight = FontWeight.Bold)
+                    }
+                }
                 Box(
                     Modifier
                         .height(40.dp)
@@ -735,6 +761,10 @@ fun CanvasScreen(onBack: () -> Unit) {
                     }
                 }
             }
+        }
+
+        if (showFinalCut) {
+            FinalCutSheet(project = p, onDismiss = { showFinalCut = false })
         }
 
         if (showRename) {
