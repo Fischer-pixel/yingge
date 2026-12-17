@@ -3,14 +3,14 @@ package com.yingge.frame.data
 /**
  * 公网参考音频资产。
  *
- * 链接来自阿里云百炼 CosyVoice 官方音色试听页，与第三方平台的配音/口播音色同源；
+ * 链接来自阿里云百炼 CosyVoice 官方音色试听页，可直接公网访问；
  * 可直接作为 HappyWan / Wan3.0 的 reference_audio 使用。链接公开可访问，音色版权归阿里云。
  */
 data class AudioAsset(
     val name: String,
     val tag: String,
     val url: String,
-    val source: String = "百炼官方音色试听 · 第三方平台配音同源"
+    val source: String = "百炼官方 CosyVoice 音色试听"
 )
 
 val BUILTIN_AUDIO_ASSETS = listOf(

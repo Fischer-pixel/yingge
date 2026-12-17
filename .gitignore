@@ -1,6 +1,12 @@
+# 本地素材与设计草稿（不入库）
+/assets/
+/.ui-preview/
+/app/src/main/java/com/yingge/frame/ui/samples/
+
 # 密钥与本地路径不入库
 .env
 local.properties
+keystore.properties
 .gradle/
 .kotlin/
 *.keystore

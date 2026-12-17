@@ -416,7 +416,7 @@ fun NodeEditorSheet(
                             }
                         }
                         Text(
-                            "音频来自百炼官方 CosyVoice 音色试听，第三方平台的配音同源；链接公网可访问。",
+                            "音频来自百炼官方 CosyVoice 音色试听，链接公网可访问。",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextTertiary
                         )

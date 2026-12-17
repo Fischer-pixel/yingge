@@ -1,0 +1,24 @@
+影格（Yingge）
+Copyright (C) 2026 Fischer-pixel
+
+本项目包含或引用的第三方内容：
+
+1. 内置技能 happywan-pe（app/src/main/assets/skills/happywan-pe.md）
+   来自 HappyWan 官方发布的 Skill 内容，版权归原作者所有，仅作为兼容示例随项目分发。
+   如原作者不希望该内容随本项目分发，请通过 Issue 联系删除。
+
+2. 内置技能 wan3-video-guide（app/src/main/assets/skills/wan3-video.md）
+   由本项目整理的 Wan3.0 社区提示词、参考素材与镜头节奏经验摘要。
+
+3. 内置参考音频链接（app/src/main/java/com/yingge/frame/data/BuiltinAssets.kt）
+   指向阿里云百炼 / CosyVoice 官方公开的音色试听 MP3 地址，音频版权归阿里云所有。
+   本项目只引用公开链接，不存储音频文件本身。
+
+4. 图标：Material Symbols / Material Icons，Apache License 2.0。
+
+5. 开源依赖（遵循各自许可证，详见各依赖仓库）：
+   - AndroidX / Jetpack Compose / Navigation / Lifecycle（Apache-2.0）
+   - AndroidX Media3（Apache-2.0）
+   - Coil（Apache-2.0）
+   - Kotlin / kotlinx.coroutines（Apache-2.0）
+   - JUnit（EPL-1.0）、org.json（Public Domain）
