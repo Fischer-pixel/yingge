@@ -1,0 +1,165 @@
+<mxfile host="app.diagrams.net" modified="2026-12-18T01:40:00.000Z" agent="yingge" version="24.7.17" type="device">
+  <diagram id="yingge-architecture" name="影格工作原理">
+    <mxGraphModel dx="1422" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="900" math="0" shadow="0" background="#0B0B12">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="title" value="影格 Yingge · 工作原理" style="text;html=1;strokeColor=none;fillColor=none;fontColor=#F4F4F8;fontSize=26;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="18" width="520" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="本地优先的 Android AI 短剧创作台：一句话或一堆素材进来，一块画布、一个 Agent、一条成片链路出去" style="text;html=1;strokeColor=none;fillColor=none;fontColor=#9B9BAE;fontSize=13;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="42" y="56" width="900" height="24" as="geometry" />
+        </mxCell>
+
+        <!-- ===== 输入 ===== -->
+        <mxCell id="g_in" value="输入" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;arcSize=6;fillColor=#101019;strokeColor=#34344E;fontColor=#8B8BA6;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="100" width="210" height="250" as="geometry" />
+        </mxCell>
+        <mxCell id="in1" value="语音输入&#xa;（录一句话 → ASR）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=14;fillColor=#12303A;strokeColor=#22D3EE;fontColor=#E6FBFF;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="56" y="140" width="178" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="in2" value="文本 · 文档&#xa;（PDF / TXT / MD 解析）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=14;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="56" y="200" width="178" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="in3" value="素材&#xa;（相册 · 相机 · 模板）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=14;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="56" y="260" width="178" height="50" as="geometry" />
+        </mxCell>
+
+        <!-- ===== 创作编排 ===== -->
+        <mxCell id="g_orch" value="创作编排" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;arcSize=6;fillColor=#101019;strokeColor=#34344E;fontColor=#8B8BA6;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="290" y="100" width="300" height="250" as="geometry" />
+        </mxCell>
+        <mxCell id="agent" value="&lt;b&gt;Agent 对话引擎&lt;/b&gt;&lt;br&gt;qwen3.8-max · 工具调用&lt;br&gt;token 级上下文窗口 + 自动压缩" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#2A1F4D;strokeColor=#8B5CF6;fontColor=#F4F0FF;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="306" y="138" width="268" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="skills" value="&lt;b&gt;内置技能&lt;/b&gt;&lt;br&gt;HappyWan PE · Wan3.0 指南 · 短剧分镜师 · 分镜转视频" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="306" y="222" width="268" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="templates" value="&lt;b&gt;模板&lt;/b&gt;　短剧分镜 · 角色三视图 · 口播视频" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="306" y="284" width="268" height="44" as="geometry" />
+        </mxCell>
+
+        <!-- ===== 节点画布 ===== -->
+        <mxCell id="g_canvas" value="节点画布（一块画布就是一部戏）" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;arcSize=6;fillColor=#101019;strokeColor=#34344E;fontColor=#8B8BA6;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="640" y="100" width="310" height="470" as="geometry" />
+        </mxCell>
+        <mxCell id="cv_nodes" value="&lt;b&gt;节点&lt;/b&gt;&lt;br&gt;文本 · 图片 · 视频 · 音频&lt;br&gt;生图 · 生视频 · 配音 · 转写" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#2A1F4D;strokeColor=#8B5CF6;fontColor=#F4F0FF;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="658" y="140" width="274" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="cv_edge" value="&lt;b&gt;连线 = 数据流&lt;/b&gt;&lt;br&gt;上游输出自动成为下游输入：&#xa;提示词 → 生图 → 首帧生视频 → 配音 → 成片" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#12303A;strokeColor=#22D3EE;fontColor=#E6FBFF;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="658" y="230" width="274" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="cv_store" value="&lt;b&gt;画布集合 · 自动保存&lt;/b&gt;&lt;br&gt;每个作品一份 JSON（schemaVersion 迁移），随时继续编辑" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="658" y="320" width="274" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="cv_ops" value="Agent 工具：get_canvas · add_node · connect_nodes ·&#xa;update_node · run_node · generate_image · generate_video" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#141420;strokeColor=#5B5B7E;fontColor=#B9B9D6;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="658" y="398" width="274" height="52" as="geometry" />
+        </mxCell>
+
+        <!-- ===== 执行与云端 ===== -->
+        <mxCell id="g_exec" value="执行与云端（阿里云百炼 DashScope）" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;arcSize=6;fillColor=#101019;strokeColor=#34344E;fontColor=#8B8BA6;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="1000" y="100" width="360" height="470" as="geometry" />
+        </mxCell>
+        <mxCell id="exec" value="&lt;b&gt;节点执行器&lt;/b&gt;&lt;br&gt;状态机 · 参数快照 · 并发 · 失败重试" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1018" y="140" width="324" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="cloud" value="生图 · Wan&lt;br&gt;生视频 · wan3.0-video / happywan&#xa;配音 · CosyVoice TTS&#xa;语音识别 · ASR&#xa;对话 · qwen3.8-max（工具调用）&#xa;联网检索 · 文档解析" style="rounded=1;whiteSpace=wrap;html=1;arcSize=10;fillColor=#3D1830;strokeColor=#FF4D8D;fontColor=#FFEAF3;fontSize=12;align=left;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="1018" y="208" width="324" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="key" value="🔑 只需一个 DashScope API Key&#xa;AndroidKeyStore AES-GCM 加密保存" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#141420;strokeColor=#5B5B7E;fontColor=#C9C9E2;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1018" y="374" width="324" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="exec_note" value="只有生成请求发往云端；作品、素材、设置全部留在本机" style="text;html=1;strokeColor=none;fillColor=none;fontColor=#8B8BA6;fontSize=11;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1018" y="440" width="324" height="30" as="geometry" />
+        </mxCell>
+
+        <!-- ===== 成片与资产 ===== -->
+        <mxCell id="g_out" value="成片与资产" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;arcSize=6;fillColor=#101019;strokeColor=#34344E;fontColor=#8B8BA6;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="600" width="910" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="finalcut" value="&lt;b&gt;合成成片&lt;/b&gt;&lt;br&gt;Media3 Transformer · 按序拼接视频节点&lt;br&gt;保留原声 / 混入画布配音 · 720P / 1080P 竖屏 MP4" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#12352B;strokeColor=#34D399;fontColor=#E7FFF5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="58" y="642" width="300" height="88" as="geometry" />
+        </mxCell>
+        <mxCell id="gallery" value="&lt;b&gt;相册&lt;/b&gt;&lt;br&gt;Movies/Yingge&lt;br&gt;（MediaStore，需 Android 10+）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="420" y="642" width="210" height="88" as="geometry" />
+        </mxCell>
+        <mxCell id="share" value="&lt;b&gt;分享&lt;/b&gt;&lt;br&gt;FileProvider 临时授权" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="648" y="642" width="132" height="88" as="geometry" />
+        </mxCell>
+        <mxCell id="assets" value="&lt;b&gt;资产库&lt;/b&gt;&lt;br&gt;按项目 / 类型索引&#xa;成片同步入库" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="798" y="642" width="138" height="88" as="geometry" />
+        </mxCell>
+
+        <!-- ===== 本地存储 ===== -->
+        <mxCell id="g_local" value="本机数据（本地优先）" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;arcSize=6;fillColor=#101019;strokeColor=#34344E;fontColor=#8B8BA6;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="770" width="1320" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="st1" value="&lt;b&gt;项目 JSON&lt;/b&gt;　files/yingge/projects · 节点 / 连线 / 参数快照 / schemaVersion 迁移" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="58" y="808" width="420" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="st2" value="&lt;b&gt;素材文件&lt;/b&gt;　files/yingge · 图片 / 视频 / 音频 / 成片缓存" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="492" y="808" width="400" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="st3" value="&lt;b&gt;设置 + Key&lt;/b&gt;　SharedPreferences · AndroidKeyStore 加密" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#1C1C2C;strokeColor=#4C4C6A;fontColor=#F4F4F8;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="906" y="808" width="436" height="44" as="geometry" />
+        </mxCell>
+
+        <!-- ===== 连线 ===== -->
+        <mxCell id="e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8B93B0;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="g_in" target="g_orch">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" value="读写节点 / 连线" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8B5CF6;strokeWidth=1.8;startArrow=block;startFill=1;endArrow=block;endFill=1;fontColor=#B9A8F5;fontSize=11;labelBackgroundColor=#0B0B12;" edge="1" parent="1" source="g_orch" target="g_canvas">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" value="执行节点" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#8B93B0;strokeWidth=1.5;endArrow=block;endFill=1;fontColor=#A9A9C4;fontSize=11;labelBackgroundColor=#0B0B12;" edge="1" parent="1" source="g_canvas" target="g_exec">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" value="请求 / 结果" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#FF4D8D;strokeWidth=1.5;startArrow=block;startFill=1;endArrow=block;endFill=1;fontColor=#FFA9C9;fontSize=11;labelBackgroundColor=#0B0B12;" edge="1" parent="1" source="exec" target="cloud">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" value="素材入库 · 节点出结果" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#34D399;strokeWidth=1.6;endArrow=block;endFill=1;fontColor=#9DE8C8;fontSize=11;labelBackgroundColor=#0B0B12;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="g_canvas" target="finalcut">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="795" y="586" />
+              <mxPoint x="208" y="586" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e6" value="9:16 MP4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#34D399;strokeWidth=1.5;endArrow=block;endFill=1;fontColor=#9DE8C8;fontSize=10;labelBackgroundColor=#0B0B12;" edge="1" parent="1" source="finalcut" target="gallery">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e7" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#34D399;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="finalcut" target="share">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#34D399;strokeWidth=1.5;endArrow=block;endFill=1;" edge="1" parent="1" source="finalcut" target="assets">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#4C4C6A;strokeWidth=1.4;startArrow=block;startFill=1;endArrow=block;endFill=1;dashed=1;exitX=1;exitY=1;exitDx=-24;exitDy=0;entryX=0.71;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="g_canvas" target="g_local">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="975" y="586" />
+              <mxPoint x="975" y="752" />
+              <mxPoint x="977" y="752" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e10" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#4C4C6A;strokeWidth=1.4;startArrow=block;startFill=1;endArrow=block;endFill=1;dashed=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="g_out" target="g_local">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e11" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#4C4C6A;strokeWidth=1.4;startArrow=block;startFill=1;endArrow=block;endFill=1;dashed=1;exitX=1;exitY=0.55;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="g_exec" target="g_local">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1386" y="359" />
+              <mxPoint x="1386" y="818" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="foot" value="影格 Yingge · Kotlin + Jetpack Compose · Media3 Transformer · 开源 AGPL-3.0 / 商业双许可" style="text;html=1;strokeColor=none;fillColor=none;fontColor=#6B6B7E;fontSize=11;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="880" width="800" height="20" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
