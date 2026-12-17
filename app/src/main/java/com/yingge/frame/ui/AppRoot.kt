@@ -27,23 +27,31 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.yingge.frame.FrameApp
 import com.yingge.frame.ui.agent.AgentScreen
 import com.yingge.frame.ui.assets.AssetLibraryScreen
 import com.yingge.frame.ui.canvas.CanvasListScreen
 import com.yingge.frame.ui.canvas.CanvasScreen
 import com.yingge.frame.ui.components.AppBackground
 import com.yingge.frame.ui.home.HomeScreen
+import com.yingge.frame.ui.onboarding.OnboardingScreen
 import com.yingge.frame.ui.settings.SettingsScreen
 import com.yingge.frame.ui.skills.SkillsScreen
 import com.yingge.frame.ui.theme.Cyan
@@ -54,6 +62,7 @@ import com.yingge.frame.ui.theme.TextSecondary
 import com.yingge.frame.ui.theme.TextTertiary
 import com.yingge.frame.ui.theme.Violet
 import com.yingge.frame.ui.tools.ToolsScreen
+import kotlinx.coroutines.launch
 
 data class NavItem(val route: String, val label: String, val icon: ImageVector)
 
@@ -68,6 +77,16 @@ val navItems = listOf(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppRoot() {
+    val app = LocalContext.current.applicationContext as FrameApp
+    val onboardingDone by app.settings.onboardingDone.collectAsStateWithLifecycle()
+    var pendingTarget by remember { mutableStateOf<String?>(null) }
+    if (!onboardingDone) {
+        OnboardingScreen(onDone = { target ->
+            pendingTarget = target
+            app.settings.completeOnboarding()
+        })
+        return
+    }
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "home"
@@ -140,6 +159,22 @@ fun AppRoot() {
                 }
                 composable("settings") {
                     SettingsScreen(onBack = { nav.popBackStack() })
+                }
+            }
+        }
+
+        LaunchedEffect(pendingTarget) {
+            val target = pendingTarget ?: return@LaunchedEffect
+            pendingTarget = null
+            when (target) {
+                "storyboard" -> {
+                    app.repo.createProject("我的第一部短剧", "storyboard")
+                    nav.navigate("canvas_editor")
+                }
+                "agent" -> nav.navigate("agent") {
+                    popUpTo("home") { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
                 }
             }
         }
