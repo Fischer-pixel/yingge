@@ -38,6 +38,31 @@ object CloudAigc {
         return base
     }
 
+    // ---------------- 连接校验 ----------------
+
+    /** 用兼容模式 GET /models 校验 Key 与网关地址，返回可用模型数量。 */
+    suspend fun testConnection(settings: AppSettings): Int = withContext(Dispatchers.IO) {
+        requireKey(settings)
+        val url = "${compatBase(settings.baseUrl)}/models"
+        val conn = open(settings, url, "GET", 20_000)
+        try {
+            val code = conn.responseCode
+            val text = (if (code >= 400) conn.errorStream else conn.inputStream)
+                ?.use { it.readBytes().toString(StandardCharsets.UTF_8) }
+                .orEmpty()
+            val resp = runCatching { JSONObject(text) }.getOrNull()
+            if (code != HttpURLConnection.HTTP_OK) {
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                    throw ApiException("API Key 无效或没有权限（HTTP $code）")
+                }
+                throw ApiException(errorText(resp, text, "HTTP $code"))
+            }
+            resp?.optJSONArray("data")?.length() ?: 0
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     // ---------------- 生图 ----------------
 
     suspend fun generateImage(
