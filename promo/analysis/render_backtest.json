@@ -1,0 +1,68 @@
+{
+  "output_audio_offset": {
+    "delay_samples_16k": 677,
+    "seconds": 0.04231,
+    "frames_30fps": 1.269,
+    "pipeline": "Remotion 4.0.484 + remotion render (H.264/AAC 48k mp4) + Chrome --browser-executable, 2026-12-18",
+    "method": "16k mono decode, FFT normalized cross-correlation of bgm.mp3[0:30s] vs rendered audio[0:30s]; 正=渲出音轨滞后"
+  },
+  "cut_errors": [
+    {
+      "beat": 8,
+      "design_frame": 121,
+      "measured_peak_frame": 120.81,
+      "err_frames": -0.19,
+      "err_ms": -6.2
+    },
+    {
+      "beat": 20,
+      "design_frame": 298,
+      "measured_peak_frame": 297.84,
+      "err_frames": -0.16,
+      "err_ms": -5.2
+    },
+    {
+      "beat": 32,
+      "design_frame": 475,
+      "measured_peak_frame": 474.83,
+      "err_frames": -0.17,
+      "err_ms": -5.7
+    },
+    {
+      "beat": 44,
+      "design_frame": 652,
+      "measured_peak_frame": 651.86,
+      "err_frames": -0.14,
+      "err_ms": -4.7
+    },
+    {
+      "beat": 56,
+      "design_frame": 829,
+      "measured_peak_frame": 828.9,
+      "err_frames": -0.1,
+      "err_ms": -3.4
+    },
+    {
+      "beat": 64,
+      "design_frame": 947,
+      "measured_peak_frame": 946.87,
+      "err_frames": -0.13,
+      "err_ms": -4.5
+    },
+    {
+      "beat": 72,
+      "design_frame": 1065,
+      "measured_peak_frame": 1064.96,
+      "err_frames": -0.04,
+      "err_ms": -1.4
+    },
+    {
+      "beat": 80,
+      "design_frame": 1183,
+      "measured_peak_frame": 1183.0,
+      "err_frames": -0.0,
+      "err_ms": -0.0
+    }
+  ],
+  "cut_error_max_abs_frames": 0.19
+}

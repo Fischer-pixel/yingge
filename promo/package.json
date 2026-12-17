@@ -1,0 +1,21 @@
+{
+  "name": "yingge-promo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render YinggePromo out/promo.mp4",
+    "render:nobgm": "remotion render YinggePromo out/promo-nobgm.mp4 --props=props-nobgm.json",
+    "still": "remotion still YinggePromo"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.484",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "remotion": "4.0.484"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.17",
+    "typescript": "6.0.3"
+  }
+}
