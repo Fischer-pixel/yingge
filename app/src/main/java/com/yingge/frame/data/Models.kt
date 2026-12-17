@@ -380,6 +380,7 @@ data class Project(
         val e = JSONArray().also { arr -> edges.forEach { arr.put(it.toJson()) } }
         val c = JSONArray().also { arr -> conversations.forEach { arr.put(it.toJson()) } }
         return JSONObject()
+            .put("schemaVersion", ProjectMigrations.CURRENT)
             .put("id", id)
             .put("name", name)
             .put("createdAt", createdAt)
@@ -393,7 +394,8 @@ data class Project(
     }
 
     companion object {
-        fun fromJson(o: JSONObject): Project {
+        fun fromJson(raw: JSONObject): Project {
+            val o = ProjectMigrations.migrate(raw)
             val nodes = mutableListOf<CanvasNode>()
             o.optJSONArray("nodes")?.let { arr ->
                 for (i in 0 until arr.length()) nodes.add(CanvasNode.fromJson(arr.getJSONObject(i)))
