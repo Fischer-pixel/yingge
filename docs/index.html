@@ -436,7 +436,7 @@
               <b><span class="zh">本机合成，不依赖剪辑软件</span><span class="en">On-device final cut, no desktop editor</span></b>
               <span><span class="zh">Media3 Transformer 完成拼接、原声保留与配音混合，输出 H.264 + AAC 竖屏 MP4，FileProvider 分享。</span><span class="en">Media3 Transformer concatenates clips, keeps original audio and mixes voice-over, outputs H.264 + AAC portrait MP4 and shares via FileProvider.</span></span>
             </div>
-            <p style="margin: 4px 0 0; font-size: 13.5px;"><a href="https://github.com/Fischer-pixel/yingge/blob/main/docs/agent-context.md" target="_blank" rel="noopener"><span class="zh">阅读完整的 Agent 实现说明 →</span><span class="en">Read the full Agent notes →</span></a></p>
+            <p style="margin: 4px 0 0; font-size: 13.5px;"><a href="https://github.com/Fischer-pixel/yingge/blob/master/docs/agent-context.md" target="_blank" rel="noopener"><span class="zh">阅读完整的 Agent 实现说明 →</span><span class="en">Read the full Agent notes →</span></a></p>
           </div>
         </div>
       </div>
@@ -489,7 +489,7 @@ cp .env.example .env   # 填入 DASHSCOPE_API_KEY / DASHSCOPE_BASE_URL
             <details><summary>Agent 执行到一半失败了怎么办？</summary><div class="a"><p>失败轨迹会保存，已完成的工具步骤和报错都会留在会话里。直接发「请继续」就能结合失败信息与最新画布快照续做；也可以重新编辑上一条需求，把那一轮整体替换重来。</p></div></details>
             <details><summary>成片保存在哪？是什么规格？</summary><div class="a"><p>在「合成成片」勾选视频节点并排序，选择是否保留原声、是否混入画布配音，720P 或 1080P 竖屏输出。合成完成后自动写入相册 <code>Movies/Yingge/yingge-作品名-时间.mp4</code>，同时记入资产库，并可通过系统分享面板发出。</p></div></details>
             <details><summary>可以离线使用或换别家模型吗？</summary><div class="a"><p>界面、画布、资产库和本机合成可以离线操作，但模型生成、识别与对话需要联网。目前只支持阿里云百炼 DashScope 系列模型，包括 Qwen、Wan、HappyWan、CosyVoice 等；其他 Provider 在 Roadmap 中。</p></div></details>
-            <details><summary>能商用吗？</summary><div class="a"><p>代码以 AGPL-3.0 开源，可自由使用、修改与自部署；闭源产品集成或把修改版作为 SaaS 提供而不公开源码，需要另行取得商业授权。详见仓库 <a href="https://github.com/Fischer-pixel/yingge/blob/main/COMMERCIAL.md" target="_blank" rel="noopener">COMMERCIAL.md</a>。</p></div></details>
+            <details><summary>能商用吗？</summary><div class="a"><p>代码以 AGPL-3.0 开源，可自由使用、修改与自部署；闭源产品集成或把修改版作为 SaaS 提供而不公开源码，需要另行取得商业授权。详见仓库 <a href="https://github.com/Fischer-pixel/yingge/blob/master/COMMERCIAL.md" target="_blank" rel="noopener">COMMERCIAL.md</a>。</p></div></details>
           </div>
           <div class="en">
             <details><summary>Is Yingge free? Why do I need my own API key?</summary><div class="a"><p>The app is free and open source (AGPL-3.0). Yingge ships no models and hosts no keys: image, video, voice, ASR, chat and web search calls go to your own Alibaba Cloud Bailian account and are billed by Bailian. Onboarding walks you through adding and verifying a key.</p></div></details>
@@ -498,7 +498,7 @@ cp .env.example .env   # 填入 DASHSCOPE_API_KEY / DASHSCOPE_BASE_URL
             <details><summary>What if an Agent run fails halfway?</summary><div class="a"><p>Failed runs persist their partial progress and error message. Send “continue” and the Agent resumes using the failure context and the latest canvas snapshot; or re-edit the previous request to replace the whole turn.</p></div></details>
             <details><summary>Where does the final cut go and what format is it?</summary><div class="a"><p>In Final Cut, select and reorder video nodes, choose whether to keep original audio or mix in voice-over, and pick 720P or 1080P. The rendered portrait MP4 is saved to <code>Movies/Yingge/yingge-name-time.mp4</code>, added to the asset library and can be shared through the system sheet.</p></div></details>
             <details><summary>Does it work offline or with other model providers?</summary><div class="a"><p>The canvas, library and on-device final cut work offline, but generation, recognition and chat need network access. Only Alibaba Cloud Bailian (DashScope) models are supported today — Qwen, Wan, HappyWan, CosyVoice and more. Other providers are on the roadmap.</p></div></details>
-            <details><summary>Can I use it commercially?</summary><div class="a"><p>The code is AGPL-3.0: free to use, modify and self-host. Closed-source integration or offering a modified version as a SaaS without publishing source requires a commercial license. See <a href="https://github.com/Fischer-pixel/yingge/blob/main/COMMERCIAL.md" target="_blank" rel="noopener">COMMERCIAL.md</a>.</p></div></details>
+            <details><summary>Can I use it commercially?</summary><div class="a"><p>The code is AGPL-3.0: free to use, modify and self-host. Closed-source integration or offering a modified version as a SaaS without publishing source requires a commercial license. See <a href="https://github.com/Fischer-pixel/yingge/blob/master/COMMERCIAL.md" target="_blank" rel="noopener">COMMERCIAL.md</a>.</p></div></details>
           </div>
         </div>
       </div>
@@ -523,15 +523,15 @@ cp .env.example .env   # 填入 DASHSCOPE_API_KEY / DASHSCOPE_BASE_URL
         <div>
           <h5>Docs</h5>
           <a href="https://github.com/Fischer-pixel/yingge#readme" target="_blank" rel="noopener"><span class="zh">中文 README</span><span class="en">README (中文)</span></a>
-          <a href="https://github.com/Fischer-pixel/yingge/blob/main/README.en.md" target="_blank" rel="noopener">English README</a>
+          <a href="https://github.com/Fischer-pixel/yingge/blob/master/README.en.md" target="_blank" rel="noopener">English README</a>
           <a href="agent-context.md" target="_blank" rel="noopener"><span class="zh">Agent 实现说明</span><span class="en">Agent notes</span></a>
           <a href="verification.md" target="_blank" rel="noopener"><span class="zh">验证记录</span><span class="en">Verification</span></a>
         </div>
         <div>
           <h5>License</h5>
-          <a href="https://github.com/Fischer-pixel/yingge/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a>
-          <a href="https://github.com/Fischer-pixel/yingge/blob/main/COMMERCIAL.md" target="_blank" rel="noopener"><span class="zh">商业授权</span><span class="en">Commercial license</span></a>
-          <a href="https://github.com/Fischer-pixel/yingge/blob/main/NOTICE" target="_blank" rel="noopener">NOTICE</a>
+          <a href="https://github.com/Fischer-pixel/yingge/blob/master/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a>
+          <a href="https://github.com/Fischer-pixel/yingge/blob/master/COMMERCIAL.md" target="_blank" rel="noopener"><span class="zh">商业授权</span><span class="en">Commercial license</span></a>
+          <a href="https://github.com/Fischer-pixel/yingge/blob/master/NOTICE" target="_blank" rel="noopener">NOTICE</a>
         </div>
       </div>
     </div>

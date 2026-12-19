@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        先看一眼 [Roadmap](https://github.com/Fischer-pixel/yingge/blob/main/README.md#roadmap)，已有条目的可以直接在对应 Issue 下补充场景。
+        先看一眼 [Roadmap](https://github.com/Fischer-pixel/yingge/blob/master/README.md#roadmap)，已有条目的可以直接在对应 Issue 下补充场景。
   - type: textarea
     id: problem
     attributes:

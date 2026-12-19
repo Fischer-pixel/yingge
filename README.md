@@ -172,7 +172,7 @@ promo/                            # 演示片的 Remotion 工程（video-shotcra
 - [docs/diagrams/architecture.drawio](docs/diagrams/architecture.drawio)：工作原理图源文件
 - [promo/SPEC.md](promo/SPEC.md)：演示片设计 SPEC、帧级时间轴与声音设计
 - [docs/launch/README.md](docs/launch/README.md)：发布物料（各平台文案、Release 说明、媒体资料包、FAQ、发布清单）
-- [docs/index.html](docs/index.html)：GitHub Pages 落地页（Pages 源选 `main` / `/docs`）
+- [docs/index.html](docs/index.html)：GitHub Pages 落地页（Pages 源选 `master` / `/docs`）
 - [CHANGELOG 由 Release 生成](../../releases)
 
 ## Roadmap

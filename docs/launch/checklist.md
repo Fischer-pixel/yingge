@@ -63,7 +63,7 @@
    - APK 资产存在且已签名
    - 把 `release-notes-v0.1.0.md` 正文贴入 Release 描述（可补充 Known issues）
    - 下载同一份 APK 在干净手机再装一次
-4. 开启 GitHub Pages：Settings → Pages → Source `Deploy from a branch`，Branch `main` / `/docs`；访问 `https://fischer-pixel.github.io/yingge/`，确认封面、宣传片、截图、下载按钮全部正常；把该地址填回仓库 About 的 Website。
+4. 开启 GitHub Pages：Settings → Pages → Source `Deploy from a branch`，Branch `master` / `/docs`；访问 `https://fischer-pixel.github.io/yingge/`，确认封面、宣传片、截图、下载按钮全部正常；把该地址填回仓库 About 的 Website。
 
 ### 2. 渠道顺序（北京时间）
 

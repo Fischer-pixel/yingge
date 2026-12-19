@@ -46,7 +46,7 @@
 仓库里直接下 APK（Android 10+），首次启动会带你填百炼 Key。源码、原理图、44 秒演示片和验证记录都在仓库里：
 
 - 源码与下载：https://github.com/Fischer-pixel/yingge
-- 演示片：https://github.com/Fischer-pixel/yingge/blob/main/docs/video/yingge-promo.mp4
+- 演示片：https://github.com/Fischer-pixel/yingge/blob/master/docs/video/yingge-promo.mp4
 
 用下来有什么别扭的地方、缺的功能，直接提 Issue，或者评论里骂我几句都行。
 

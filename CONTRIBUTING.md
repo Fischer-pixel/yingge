@@ -10,7 +10,7 @@
 
 ## 提交代码
 
-1. Fork 仓库并从 `main`（或当前默认分支）切出分支。
+1. Fork 仓库并从 `master`（默认分支）切出分支。
 2. 环境：JDK 17+、Android SDK 35、Gradle 8.9（wrapper 已带）。
 3. 构建与测试：
 

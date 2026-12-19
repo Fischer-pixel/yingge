@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: 常见问题 FAQ
-    url: https://github.com/Fischer-pixel/yingge/blob/main/docs/launch/faq.md
+    url: https://github.com/Fischer-pixel/yingge/blob/master/docs/launch/faq.md
     about: 安装、百炼 Key、额度报错、文档解析、成片保存位置等先看这里
   - name: 安全漏洞（私密报告）
     url: https://github.com/Fischer-pixel/yingge/security/advisories/new

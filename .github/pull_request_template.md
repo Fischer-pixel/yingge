@@ -15,4 +15,4 @@
 
 ## 备注
 
-- [ ] 我同意 [CLA.md](https://github.com/Fischer-pixel/yingge/blob/main/CLA.md)，并确认提交中不含 API Key、个人隐私或未授权素材
+- [ ] 我同意 [CLA.md](https://github.com/Fischer-pixel/yingge/blob/master/CLA.md)，并确认提交中不含 API Key、个人隐私或未授权素材

@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢反馈。提交前请先搜索已有 Issue，并确认已阅读 [FAQ](https://github.com/Fischer-pixel/yingge/blob/main/docs/launch/faq.md)。
+        感谢反馈。提交前请先搜索已有 Issue，并确认已阅读 [FAQ](https://github.com/Fischer-pixel/yingge/blob/master/docs/launch/faq.md)。
         **请勿在截图、日志或正文中粘贴 API Key、私人文档或未公开作品。**
   - type: input
     id: device
