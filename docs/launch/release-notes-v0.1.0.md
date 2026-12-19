@@ -12,9 +12,7 @@
 - **系统要求**：Android 10 及以上
 - **首次启动**：三页引导会帮你填入阿里云百炼 API Key（在 [百炼控制台](https://bailian.console.aliyun.com/) 创建）。没有 Key 也可以先跳过，浏览界面与示例模板。
 
-<!-- 发布时把下面这行替换为真实校验值：
-- **SHA-256**：`<apk-sha256>`（文件大小约 `<size>` MB）
--->
+- **SHA-256**：`644ae5883a649d0595525aa8fd4139ee3eac48dcd6d2436da47e5501a249c737`（文件大小约 4.2 MB）
 
 ## 这一版能做什么
 
@@ -27,7 +25,7 @@
 - **联网检索**：`web_search` 使用百炼联网搜索，普通 Key 与 Token Plan Key 均可用；所有技能白名单下始终可用。
 - **技能系统**：内置 HappyWan PE、Wan3.0 经验、短剧分镜师、分镜转视频、角色设定师、口播编导、爆款复刻；支持导入 `SKILL.md`，技能只包含提示词与工具白名单，不含可执行代码。
 - **本地优先**：作品、素材、资产库、技能、聊天记录、API Key 全部保存在应用私有目录，卸载即清；只有生成 / 识别 / 对话请求会发往云端。应用内保存的 Key 使用 AndroidKeyStore（AES-256-GCM）加密，release 包不内嵌任何密钥。
-- **上下文工程**：稳定 `system + tools` 前缀（跨轮不变、可命中前缀缓存），用户消息携带时间与画布快照的信封；token 预算、旧工具结果 head/tail 裁剪与检查点摘要组成上下文压缩流水线，细节见 [docs/agent-context.md](../agent-context.md)。
+- **上下文工程**：稳定 `system + tools` 前缀（跨轮不变、可命中前缀缓存），用户消息携带时间与画布快照的信封；token 预算、旧工具结果 head/tail 裁剪与检查点摘要组成上下文压缩流水线，细节见 [docs/agent-context.md](https://github.com/Fischer-pixel/yingge/blob/master/docs/agent-context.md)。
 
 ## 支持的模型（阿里云百炼 DashScope）
 
@@ -48,15 +46,15 @@
 
 ## 反馈与贡献
 
-- 问题与建议：GitHub Issues（附机型、Android 版本、复现步骤与截图）
-- 参与开发：`./gradlew :app:testDebugUnitTest` 跑单元测试；构建与提交说明见 [README](../../README.md#开始构建) 与 [CONTRIBUTING.md](../../CONTRIBUTING.md)
-- 安全漏洞：请按 [SECURITY.md](../../SECURITY.md) 私下报告，不要公开贴出 API Key 或利用细节
+- 问题与建议：[GitHub Issues](https://github.com/Fischer-pixel/yingge/issues)（附机型、Android 版本、复现步骤与截图）
+- 参与开发：`./gradlew :app:testDebugUnitTest` 跑单元测试；构建与提交说明见 [README](https://github.com/Fischer-pixel/yingge/blob/master/README.md#开始构建) 与 [CONTRIBUTING.md](https://github.com/Fischer-pixel/yingge/blob/master/CONTRIBUTING.md)
+- 安全漏洞：请按 [SECURITY.md](https://github.com/Fischer-pixel/yingge/blob/master/SECURITY.md) 私下报告，不要公开贴出 API Key 或利用细节
 
 ## 开源协议
 
-- 代码以 **GNU Affero General Public License v3.0（AGPL-3.0）** 开源，见 [LICENSE](../../LICENSE)。
-- 闭源产品或 SaaS 使用需要另行取得商业授权，见 [COMMERCIAL.md](../../COMMERCIAL.md)；首次提交 PR 即视为同意 [CLA.md](../../CLA.md)。
-- 第三方内容与依赖许可见 [NOTICE](../../NOTICE)。
+- 代码以 **GNU Affero General Public License v3.0（AGPL-3.0）** 开源，见 [LICENSE](https://github.com/Fischer-pixel/yingge/blob/master/LICENSE)。
+- 闭源产品或 SaaS 使用需要另行取得商业授权，见 [COMMERCIAL.md](https://github.com/Fischer-pixel/yingge/blob/master/COMMERCIAL.md)；首次提交 PR 即视为同意 [CLA.md](https://github.com/Fischer-pixel/yingge/blob/master/CLA.md)。
+- 第三方内容与依赖许可见 [NOTICE](https://github.com/Fischer-pixel/yingge/blob/master/NOTICE)。
 
 ## 致谢
 
