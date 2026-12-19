@@ -12,11 +12,11 @@
   <a href="../../releases"><img alt="Release APK" src="https://img.shields.io/badge/下载-Release%20APK-8B5CF6" /></a>
 </p>
 
-[演示视频](docs/video/yingge-promo.mp4) · [工作原理](#工作原理) · [功能](#功能) · [开始构建](#开始构建) · [Roadmap](#roadmap) · [English](README.en.md)
+[演示视频](docs/video/yingge-promo.mp4) · [竖屏展示](docs/video/yingge-showcase-vertical.mp4) · [工作原理](#工作原理) · [功能](#功能) · [开始构建](#开始构建) · [Roadmap](#roadmap) · [English](README.en.md)
 
 [![影格开源宣传片](docs/screenshots/00-promo-poster.jpg)](docs/video/yingge-promo.mp4)
 
-<p><sub>▲ 点击观看 44 秒演示片（<a href="docs/video/yingge-promo.mp4">带 BGM 版</a> · <a href="docs/video/yingge-promo-nobgm.mp4">无 BGM 版</a>）。片中所有产品画面都来自 Android 模拟器里的真实界面与真实导出的成片。</sub></p>
+<p><sub>▲ 点击观看 44 秒演示片（<a href="docs/video/yingge-promo.mp4">带 BGM 版</a> · <a href="docs/video/yingge-promo-nobgm.mp4">无 BGM 版</a>）。片中所有产品画面都来自 Android 模拟器里的真实界面与真实导出的成片。另有 <a href="docs/video/yingge-showcase-vertical.mp4">25 秒 9:16 竖屏展示片</a>（含 HappyWan 生成的示例镜头，适合抖音 / 视频号 / 小红书）。</sub></p>
 
 ## 为什么是它
 
@@ -171,6 +171,8 @@ promo/                            # 演示片的 Remotion 工程（video-shotcra
 - [docs/verification.md](docs/verification.md)：单元测试清单与模拟器 / 真机验证记录
 - [docs/diagrams/architecture.drawio](docs/diagrams/architecture.drawio)：工作原理图源文件
 - [promo/SPEC.md](promo/SPEC.md)：演示片设计 SPEC、帧级时间轴与声音设计
+- [docs/launch/README.md](docs/launch/README.md)：发布物料（各平台文案、Release 说明、媒体资料包、FAQ、发布清单）
+- [docs/index.html](docs/index.html)：GitHub Pages 落地页（Pages 源选 `main` / `/docs`）
 - [CHANGELOG 由 Release 生成](../../releases)
 
 ## Roadmap

@@ -1,0 +1,72 @@
+name: Bug Report
+description: 反馈一个可以复现的问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请先搜索已有 Issue，并确认已阅读 [FAQ](https://github.com/Fischer-pixel/yingge/blob/main/docs/launch/faq.md)。
+        **请勿在截图、日志或正文中粘贴 API Key、私人文档或未公开作品。**
+  - type: input
+    id: device
+    attributes:
+      label: 机型与系统
+      description: 例如 小米 14 / Android 14，或模拟器型号
+      placeholder: 机型 / Android 版本
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 影格版本
+      description: 设置页底部或 Release 版本号
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - Agent 对话 / 工具调用
+        - 节点画布 / 素材版本
+        - 合成成片 / 相册 / 分享
+        - 生图 / 视频 / 配音 / 转写
+        - 文档解析 / 语音输入 / 联网检索
+        - 技能库 / 资产库 / 设置 / 引导
+        - 安装 / 启动 / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: 1. 打开…\n2. 点击…\n3. 看到…
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果与报错信息
+      description: 可粘贴报错文案；截图请先打码 Key 与隐私内容
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 使用的模型、是否 Token Plan Key（不要写 Key 本身）、发生频率、录屏等
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已搜索过已有 Issue，且内容中不含 API Key 或隐私数据
+          required: true

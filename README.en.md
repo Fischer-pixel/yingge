@@ -12,9 +12,11 @@ Yingge is an open-source AI short-drama studio for Android. On a single **node c
   <a href="../../releases"><img alt="Release APK" src="https://img.shields.io/badge/Download-Release%20APK-8B5CF6" /></a>
 </p>
 
-[Promo video](docs/video/yingge-promo.mp4) · [中文 README](README.md) · [Architecture](#architecture) · [Build](#build) · [License](#license)
+[Promo video](docs/video/yingge-promo.mp4) · [Vertical showcase](docs/video/yingge-showcase-vertical.mp4) · [中文 README](README.md) · [Architecture](#architecture) · [Build](#build) · [License](#license)
 
 [![Yingge promo](docs/screenshots/00-promo-poster.jpg)](docs/video/yingge-promo.mp4)
+
+<p><sub>44s product film (also <a href="docs/video/yingge-promo-nobgm.mp4">no-BGM cut</a>). A 25s <a href="docs/video/yingge-showcase-vertical.mp4">9:16 vertical showcase</a> with HappyWan-generated sample shots is also included for social platforms.</sub></p>
 
 ## Highlights
 
@@ -61,7 +63,7 @@ Yingge is an open-source AI short-drama studio for Android. On a single **node c
 - **Secure key storage**: in-app API keys are encrypted with AndroidKeyStore (AES-256-GCM); release builds never embed keys in `BuildConfig`.
 - **Schema migrations**: project JSON carries `schemaVersion` with a migration entry point (`ProjectMigrations`).
 
-More on the agent internals: [docs/agent-context.md](docs/agent-context.md). Verification log: [docs/verification.md](docs/verification.md).
+More on the agent internals: [docs/agent-context.md](docs/agent-context.md). Verification log: [docs/verification.md](docs/verification.md). Launch kit (Chinese platform copy, press kit, FAQ, release checklist): [docs/launch/README.md](docs/launch/README.md).
 
 ## Build
 

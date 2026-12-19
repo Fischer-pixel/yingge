@@ -1,0 +1,44 @@
+name: Feature Request
+description: 提出新功能或改进建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先看一眼 [Roadmap](https://github.com/Fischer-pixel/yingge/blob/main/README.md#roadmap)，已有条目的可以直接在对应 Issue 下补充场景。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么问题
+      description: 描述当前卡住你的场景，而不是直接给方案
+      placeholder: 我在…的时候，需要…，但现在…
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的方案
+      description: 你希望影格怎么处理；如果有替代方案也写一下
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - Agent 对话 / 工具调用
+        - 节点画布 / 素材版本
+        - 合成成片 / 相册 / 分享
+        - 生图 / 视频 / 配音 / 转写
+        - 文档解析 / 语音输入 / 联网检索
+        - 技能库 / 资产库 / 设置 / 引导
+        - 模型 Provider / 架构
+        - 文档 / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充
+      description: 参考截图、使用频率、是否愿意提交 PR
